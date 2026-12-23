@@ -1,0 +1,7 @@
+# Site Management Servers (one per region)
+wazuh_node_type: worker
+velociraptor_events_file: /var/log/edr/velociraptor-events.json
+edr_sync_upstream: "edrsync@{{ hostvars[groups['global'][0]].ansible_host }}:/"   # rrsync -ro maps / to the repo root
+edr_sync_site: "{{ region }}"
+edr_sync_window: "always"           # Global <-> SMS links are the better links; relays use windows
+edr_sync_bwlimit_kbps: 512

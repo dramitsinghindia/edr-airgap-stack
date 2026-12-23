@@ -1,0 +1,20 @@
+---
+# Install one package file from the published bundle on the Global node.
+# vars: pkg_path_debian, pkg_path_redhat (relative to edr_pkg_base_url)
+- name: Install {{ pkg_label | default('package') }} (Debian family)
+  ansible.builtin.apt:
+    deb: "{{ edr_pkg_base_url }}/{{ pkg_path_debian }}"
+  when: ansible_os_family == 'Debian'
+
+- name: Install {{ pkg_label | default('package') }} (RHEL family, GPG-checked)
+  ansible.builtin.dnf:
+    name: "{{ edr_pkg_base_url }}/{{ pkg_path_redhat }}"
+    state: present
+    disable_gpg_check: false
+  when: ansible_os_family == 'RedHat'
+
+- name: Install {{ pkg_label | default('package') }} (SUSE)
+  ansible.builtin.command: zypper --non-interactive install {{ edr_pkg_base_url }}/{{ pkg_path_redhat }}
+  when: ansible_os_family == 'Suse'
+  register: common_zypper
+  changed_when: "'Nothing to do' not in common_zypper.stdout"

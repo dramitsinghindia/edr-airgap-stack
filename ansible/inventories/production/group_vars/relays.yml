@@ -1,0 +1,4 @@
+edr_sync_upstream: "edrsync@{{ hostvars[parent_sms].ansible_host }}:/"
+edr_sync_site: ""
+edr_sync_window: "{{ edr_bulk_window }}"
+relay_allowed_networks: ["10.0.0.0/8"]   # set to the location LAN per relay in host_vars

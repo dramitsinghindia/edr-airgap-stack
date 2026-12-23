@@ -1,0 +1,81 @@
+---
+- name: Create sync user
+  ansible.builtin.user:
+    name: edrsync
+    system: true
+    home: /var/lib/edrsync
+    shell: /bin/sh
+
+- name: Create repository tree
+  ansible.builtin.file:
+    path: "{{ edr_repo_root }}/{{ item }}"
+    state: directory
+    owner: edrsync
+    group: edrsync
+    mode: "0755"
+  loop: ["", bundles, channels, channels/sites, published, published/sites, trust]
+
+- name: Install the trusted signing keyring (purchaser's offline signing key)
+  ansible.builtin.copy:
+    src: "{{ edr_signing_keyring }}"
+    dest: "{{ edr_repo_root }}/trust/edr-signing.gpg"
+    owner: root
+    group: edrsync
+    mode: "0644"
+
+- name: SSH directory
+  ansible.builtin.file:
+    path: /var/lib/edrsync/.ssh
+    state: directory
+    owner: edrsync
+    group: edrsync
+    mode: "0700"
+
+- name: SSH key for pulling from the upstream tier
+  ansible.builtin.copy:
+    src: "{{ edr_pki_dir }}/ssh/edrsync_ed25519"
+    dest: /var/lib/edrsync/.ssh/id_ed25519
+    owner: edrsync
+    group: edrsync
+    mode: "0600"
+  when: edr_sync_upstream | default('') | length > 0
+
+- name: Authorise downstream tiers to pull (read-only rsync via SSH forced command)
+  ansible.builtin.copy:
+    dest: /var/lib/edrsync/.ssh/authorized_keys
+    owner: edrsync
+    group: edrsync
+    mode: "0600"
+    content: |
+      restrict,command="/usr/bin/rrsync -ro {{ edr_repo_root }}" {{ lookup('ansible.builtin.file', edr_pki_dir + '/ssh/edrsync_ed25519.pub') }}
+  when: inventory_hostname in groups['global'] or inventory_hostname in groups['sms']
+
+- name: Sync environment
+  ansible.builtin.template:
+    src: sync.env.j2
+    dest: /etc/edr/sync.env
+    mode: "0644"
+  when: edr_sync_upstream | default('') | length > 0
+
+- name: Install systemd units
+  ansible.builtin.copy:
+    src: "{{ edr_configs_dir }}/systemd/{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    mode: "0644"
+  loop: [edr-sync.service, edr-sync.timer, edr-repo-gc.service, edr-repo-gc.timer]
+  notify: Reload systemd
+
+- name: Enable sync timer on downstream tiers
+  ansible.builtin.systemd_service:
+    name: edr-sync.timer
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: edr_sync_upstream | default('') | length > 0
+
+- name: Enable repository GC timer
+  ansible.builtin.systemd_service:
+    name: edr-repo-gc.timer
+    enabled: true
+    state: started
+    daemon_reload: true

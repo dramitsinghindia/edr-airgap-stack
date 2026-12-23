@@ -28,11 +28,11 @@ jobs:
         with: { python-version: "3.12" }
       - name: Tools
         run: |
-          pip install ruff yamllint shellcheck-py ansible-core ansible-lint jinja2 pyyaml defusedxml
+          pip install ruff==0.16.9 yamllint shellcheck-py ansible-core ansible-lint jinja2 pyyaml defusedxml
           sudo apt-get update -q && sudo apt-get install -y -q libxml2-utils haproxy
       - name: Python (ruff)
         run: |
-          ruff check --config edrctl/pyproject.toml edrctl/src edrctl/tests
+          (cd edrctl && ruff check src tests)
           ruff check --select E,F,W,B --line-length 150 lab tests
       - name: Shell (shellcheck)
         run: |
@@ -66,7 +66,7 @@ jobs:
     timeout-minutes: 20
     strategy:
       matrix:
-        python: ["3.9", "3.12"]
+        python: ["3.10", "3.13"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -89,7 +89,7 @@ jobs:
         shell: pwsh
         run: |
           Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
-          $files = Get-ChildItem -Recurse -Include *.ps1 -Path configs, agents
+          $files = Get-ChildItem -Recurse -Include *.ps1 -Path (@('configs', 'agents') | Where-Object { Test-Path $_ })
           $issues = $files | ForEach-Object { Invoke-ScriptAnalyzer -Path $_.FullName -Severity Error }
           $issues | Format-Table -AutoSize
           if ($issues) { exit 1 }

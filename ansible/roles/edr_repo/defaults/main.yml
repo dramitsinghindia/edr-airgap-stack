@@ -1,0 +1,2 @@
+---
+edr_signing_keyring: "{{ edr_pki_dir }}/edr-signing.gpg"

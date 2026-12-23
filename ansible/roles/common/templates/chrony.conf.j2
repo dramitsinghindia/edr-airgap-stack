@@ -1,0 +1,7 @@
+# Managed by Ansible (roles/common). Internal time sources only.
+{% for s in edr_ntp_servers %}
+server {{ s }} iburst
+{% endfor %}
+driftfile /var/lib/chrony/drift
+makestep 1.0 3
+rtcsync

@@ -1,0 +1,6 @@
+# Copy to vault.yml, fill, then: ansible-vault encrypt inventories/production/group_vars/vault.yml
+vault_wazuh_cluster_key: "CHANGE-ME-32-CHARACTERS-EXACTLY!"
+vault_enrollment_password: "CHANGE-ME"
+vault_indexer_admin_password: "CHANGE-ME"
+vault_wazuh_api_password: "CHANGE-ME-UPPER-lower-123-!"
+vault_dashboard_password: "CHANGE-ME"

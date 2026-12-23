@@ -1,0 +1,109 @@
+---
+- name: Install wazuh-manager
+  ansible.builtin.include_role:
+    name: common
+    tasks_from: install_pkg
+  vars:
+    pkg_label: wazuh-manager
+    pkg_path_debian: "wazuh-packages/wazuh-manager_{{ wazuh_version }}-1_amd64.deb"
+    pkg_path_redhat: "wazuh-packages/wazuh-manager-{{ wazuh_version }}-1.x86_64.rpm"
+
+- name: Install filebeat (alerts to the Global indexer)
+  ansible.builtin.include_role:
+    name: common
+    tasks_from: install_pkg
+  vars:
+    pkg_label: filebeat
+    pkg_path_debian: "wazuh-packages/filebeat-oss-{{ filebeat_version }}-amd64.deb"
+    pkg_path_redhat: "wazuh-packages/filebeat-oss-{{ filebeat_version }}-x86_64.rpm"
+
+- name: Manager configuration (ossec.conf)
+  ansible.builtin.template:
+    src: "{{ edr_configs_dir }}/wazuh/manager/ossec.conf.j2"
+    dest: /var/ossec/etc/ossec.conf
+    owner: root
+    group: wazuh
+    mode: "0640"
+    validate: "xmllint --noout --recover %s"
+  notify: Restart wazuh-manager
+
+- name: EDR rules
+  ansible.builtin.copy:
+    src: "{{ edr_configs_dir }}/wazuh/rules/"
+    dest: /var/ossec/etc/rules/
+    owner: wazuh
+    group: wazuh
+    mode: "0660"
+  notify: Restart wazuh-manager
+  when: wazuh_node_type == 'master'   # the cluster replicates rules, decoders and lists to workers
+
+- name: IOC lists from the published bundle (placeholders until the first IOC bundle)
+  ansible.builtin.get_url:
+    url: "{{ edr_pkg_base_url }}/ioc/{{ item }}"
+    dest: "/var/ossec/etc/lists/{{ item }}"
+    owner: wazuh
+    group: wazuh
+    mode: "0660"
+  loop: [edr-ioc-sha256, edr-ioc-md5, edr-ioc-ip, edr-ioc-domain]
+  when: wazuh_node_type == 'master'
+  notify: Restart wazuh-manager
+
+- name: Blocked-hash list exists
+  ansible.builtin.copy:
+    dest: /var/ossec/etc/lists/edr-blocked-hashes
+    content: "00000000000000000000000000000000:placeholder\n"
+    force: false
+    owner: wazuh
+    group: wazuh
+    mode: "0660"
+
+- name: Enrollment password
+  ansible.builtin.copy:
+    dest: /var/ossec/etc/authd.pass
+    content: "{{ enrollment_password }}\n"
+    owner: root
+    group: wazuh
+    mode: "0640"
+  no_log: true
+  notify: Restart wazuh-manager
+
+- name: Enrollment (authd) certificate from the internal PKI - agents verify it
+  ansible.builtin.copy:
+    src: "{{ edr_pki_dir }}/{{ item.src }}"
+    dest: "/var/ossec/etc/{{ item.dest }}"
+    owner: root
+    group: wazuh
+    mode: "0640"
+  loop:
+    - { src: "{{ wazuh_node_name }}.pem", dest: sslmanager.cert }
+    - { src: "{{ wazuh_node_name }}-key.pem", dest: sslmanager.key }
+  notify: Restart wazuh-manager
+
+- name: Filebeat certificates
+  ansible.builtin.copy:
+    src: "{{ edr_pki_dir }}/{{ item.src }}"
+    dest: "/etc/ssl/{{ item.dest }}"
+    mode: "0600"
+  loop:
+    - { src: root-ca.pem, dest: root-ca.pem }
+    - { src: "{{ wazuh_node_name }}.pem", dest: filebeat.pem }
+    - { src: "{{ wazuh_node_name }}-key.pem", dest: filebeat.key }
+  notify: Restart filebeat
+
+- name: Filebeat configuration (compressed TLS output to the Global indexer)
+  ansible.builtin.template:
+    src: filebeat.yml.j2
+    dest: /etc/filebeat/filebeat.yml
+    mode: "0600"
+  notify: Restart filebeat
+
+- name: Start services
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop: [wazuh-manager, filebeat]
+
+- name: Agent groups and their centralized configuration (rendered by edrctl policy render)
+  ansible.builtin.include_tasks: groups.yml
+  when: wazuh_node_type == 'master'

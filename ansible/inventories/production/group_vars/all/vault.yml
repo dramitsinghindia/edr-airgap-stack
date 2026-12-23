@@ -1,0 +1,6 @@
+# Placeholder so syntax checks pass. Replace with an ansible-vault encrypted file (see vault.example.yml).
+vault_wazuh_cluster_key: "placeholder-placeholder-placehold"
+vault_enrollment_password: "placeholder"
+vault_indexer_admin_password: "placeholder"
+vault_wazuh_api_password: "placeholder"
+vault_dashboard_password: "placeholder"

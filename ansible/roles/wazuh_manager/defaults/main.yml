@@ -1,0 +1,4 @@
+---
+filebeat_version: "7.10.2"
+edr_policy_dir: "{{ playbook_dir }}/../../policies"
+edr_policy_out: "{{ playbook_dir }}/../../build/wazuh-groups"

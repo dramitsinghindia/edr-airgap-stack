@@ -1,0 +1,44 @@
+---
+- name: Read current timezone
+  ansible.builtin.command: timedatectl show -p Timezone --value
+  register: common_tz
+  changed_when: false
+  failed_when: false
+
+- name: Set timezone
+  ansible.builtin.command: timedatectl set-timezone {{ edr_timezone }}
+  when: edr_manage_timezone | default(true) and common_tz.stdout != edr_timezone
+  changed_when: true
+
+- name: Install base packages
+  ansible.builtin.package:
+    name: "{{ common_packages[ansible_os_family] | default(common_packages['Debian']) }}"
+    state: present
+
+- name: Configure chrony with internal NTP servers only (spec 2.12)
+  ansible.builtin.template:
+    src: chrony.conf.j2
+    dest: "{{ '/etc/chrony/chrony.conf' if ansible_os_family == 'Debian' else '/etc/chrony.conf' }}"
+    mode: "0644"
+  notify: Restart chrony
+
+- name: Trust the internal root CA
+  ansible.builtin.copy:
+    src: "{{ edr_pki_dir }}/root-ca.pem"
+    dest: "{{ '/usr/local/share/ca-certificates/edr-root-ca.crt' if ansible_os_family == 'Debian' else '/etc/pki/ca-trust/source/anchors/edr-root-ca.pem' }}"
+    mode: "0644"
+  notify: Update CA trust
+
+- name: Create EDR directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop: ["{{ edr_install_dir }}", /etc/edr, /var/log/edr]
+
+- name: Install edrctl into a virtualenv from the offline wheelhouse
+  ansible.builtin.pip:
+    name: "{{ edr_pkg_base_url }}/edrctl/edrctl-{{ edrctl_version | default('1.0.0') }}-py3-none-any.whl"
+    virtualenv: "{{ edr_install_dir }}/venv"
+    virtualenv_command: python3 -m venv
+    extra_args: "--no-index --find-links {{ edr_pkg_base_url }}/edrctl/"

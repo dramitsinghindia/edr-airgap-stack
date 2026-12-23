@@ -4,8 +4,8 @@ import os
 import tarfile
 
 import pytest
-from conftest import sources_for
 
+from conftest import sources_for
 from edrctl import bundle
 from edrctl.errors import EdrError, VerificationError
 

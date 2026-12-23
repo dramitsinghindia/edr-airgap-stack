@@ -1,0 +1,5 @@
+---
+- name: Restart wazuh-indexer
+  ansible.builtin.systemd_service:
+    name: wazuh-indexer
+    state: restarted

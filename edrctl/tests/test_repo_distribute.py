@@ -4,8 +4,8 @@ import time
 from datetime import datetime
 
 import pytest
-from conftest import sources_for
 
+from conftest import sources_for
 from edrctl import audit, bundle, distribute
 from edrctl.errors import EdrError, VerificationError, WindowClosed
 from edrctl.repo import Repo

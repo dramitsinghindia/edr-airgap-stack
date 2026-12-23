@@ -1,0 +1,103 @@
+---
+- name: Install wazuh-indexer from the offline repository
+  ansible.builtin.include_role:
+    name: common
+    tasks_from: install_pkg
+  vars:
+    pkg_label: wazuh-indexer
+    pkg_path_debian: "wazuh-packages/wazuh-indexer_{{ wazuh_version }}-1_amd64.deb"
+    pkg_path_redhat: "wazuh-packages/wazuh-indexer-{{ wazuh_version }}-1.x86_64.rpm"
+
+- name: Certificates directory
+  ansible.builtin.file:
+    path: /etc/wazuh-indexer/certs
+    state: directory
+    owner: wazuh-indexer
+    group: wazuh-indexer
+    mode: "0500"
+
+- name: Install node and admin certificates from the internal PKI
+  ansible.builtin.copy:
+    src: "{{ edr_pki_dir }}/{{ item.src }}"
+    dest: "/etc/wazuh-indexer/certs/{{ item.dest }}"
+    owner: wazuh-indexer
+    group: wazuh-indexer
+    mode: "0400"
+  loop:
+    - { src: root-ca.pem, dest: root-ca.pem }
+    - { src: "{{ indexer_node_name }}.pem", dest: node.pem }
+    - { src: "{{ indexer_node_name }}-key.pem", dest: node-key.pem }
+    - { src: admin.pem, dest: admin.pem }
+    - { src: admin-key.pem, dest: admin-key.pem }
+  notify: Restart wazuh-indexer
+
+- name: opensearch.yml
+  ansible.builtin.template:
+    src: "{{ edr_configs_dir }}/wazuh/indexer/opensearch.yml.j2"
+    dest: /etc/wazuh-indexer/opensearch.yml
+    owner: wazuh-indexer
+    group: wazuh-indexer
+    mode: "0640"
+  vars:
+    indexer_nodes: "{{ groups['indexer'] | map('extract', hostvars, 'indexer_node_name') | list }}"
+    indexer_seed_hosts: "{{ groups['indexer'] | map('extract', hostvars, 'ansible_host') | list }}"
+    indexer_bind: "{{ ansible_host }}"
+    pki_dn_suffix: "{{ edr_pki_dn_suffix }}"
+    indexer_snapshot_path: "{{ indexer_snapshot_path }}"
+  notify: Restart wazuh-indexer
+
+- name: JVM heap (half of RAM, max 31g)
+  ansible.builtin.copy:
+    dest: /etc/wazuh-indexer/jvm.options.d/edr-heap.options
+    content: |
+      -Xms{{ indexer_heap }}
+      -Xmx{{ indexer_heap }}
+    mode: "0644"
+  notify: Restart wazuh-indexer
+
+- name: Snapshot repository directory (shared with the DR site)
+  ansible.builtin.file:
+    path: "{{ indexer_snapshot_path }}"
+    state: directory
+    owner: wazuh-indexer
+    group: wazuh-indexer
+    mode: "0750"
+
+- name: Start wazuh-indexer
+  ansible.builtin.systemd_service:
+    name: wazuh-indexer
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Initialise the security index (first node only)
+  ansible.builtin.command: /usr/share/wazuh-indexer/bin/indexer-security-init.sh
+  run_once: true
+  register: indexer_secinit
+  changed_when: "'Done with success' in indexer_secinit.stdout"
+  failed_when: indexer_secinit.rc != 0 and 'already initialized' not in indexer_secinit.stdout
+
+- name: Retention policy - delete alert indices after {{ alert_retention_days }} days (spec 8.10)
+  ansible.builtin.uri:
+    url: "https://{{ ansible_host }}:9200/_plugins/_ism/policies/edr-retention"
+    method: PUT
+    user: admin
+    password: "{{ indexer_admin_password }}"
+    force_basic_auth: true
+    ca_path: /etc/wazuh-indexer/certs/root-ca.pem
+    body_format: json
+    body: "{{ lookup('ansible.builtin.template', 'ism-policy.json.j2') }}"
+    status_code: [200, 201, 409]
+  run_once: true
+
+- name: Register the snapshot repository (DR, spec 2.9)
+  ansible.builtin.uri:
+    url: "https://{{ ansible_host }}:9200/_snapshot/edr-dr"
+    method: PUT
+    user: admin
+    password: "{{ indexer_admin_password }}"
+    force_basic_auth: true
+    ca_path: /etc/wazuh-indexer/certs/root-ca.pem
+    body_format: json
+    body: { type: fs, settings: { location: "{{ indexer_snapshot_path }}", compress: true } }
+  run_once: true

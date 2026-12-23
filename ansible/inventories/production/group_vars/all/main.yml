@@ -1,0 +1,38 @@
+# ---- versions (single source of truth: VERSIONS.yml at the repo root) ----
+wazuh_version: "4.14.12"
+velociraptor_version: "0.77.4"
+clamav_version: "1.4.7"
+falco_version: "0.45.2"
+sysmon_version: "15.3"
+
+# ---- platform ----
+edr_timezone: Asia/Kolkata
+edr_ntp_servers: [10.0.0.1, 10.0.0.2]          # internal NTP only (spec 2.12)
+edr_repo_root: /srv/edr-repo
+edr_install_dir: /opt/edr
+edr_pki_dir: "{{ inventory_dir }}/../../../.pki"  # kept on the offline admin host, never committed
+edr_pki_dn_suffix: ",OU=EDR,O=EDR,C=IN"
+
+# Packages come from the published bundle on the Global node (component wazuh-packages etc.)
+edr_pkg_base_url: "http://{{ hostvars[groups['global'][0]].ansible_host }}:8080"
+
+# ---- Wazuh ----
+wazuh_cluster_name: edr
+wazuh_master_address: "{{ hostvars[groups['global'][0]].ansible_host }}"
+wazuh_cluster_key: "{{ vault_wazuh_cluster_key }}"
+enrollment_password: "{{ vault_enrollment_password }}"
+indexer_hosts: "{{ groups['indexer'] | map('extract', hostvars, 'ansible_host') | map('regex_replace', '^(.*)$', 'https://\\1:9200') | list }}"
+indexer_admin_password: "{{ vault_indexer_admin_password }}"
+wazuh_api_password: "{{ vault_wazuh_api_password }}"
+vuln_offline_url: "file://{{ edr_repo_root }}/published/prod/wazuh-cti/cti-snapshot.zip"
+smtp_server: ""                                 # internal relay, e.g. smtp.edr.local
+soc_email: soc@edr.local
+siem_syslog_server: ""                          # e.g. siem.edr.local:6514 (TLS)
+alert_retention_days: 400                       # spec 8.10 (>= 1 year)
+telemetry_retention_days: 180                   # spec 7.2
+
+# ---- bandwidth defaults (per location, overridden in host_vars/relays) ----
+edr_cap_kbps: 16
+edr_bulk_window: "22:00-06:00"
+edr_sync_bwlimit_kbps: 12
+edr_configs_dir: "{{ playbook_dir }}/../../configs"
