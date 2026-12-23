@@ -50,7 +50,9 @@ def test_derivations():
     assert loc["a"].eps == 2 and loc["b"].eps > loc["a"].eps                   # fair share of the cap, floor 2
     assert loc["a"].queue_size == 50000 and loc["b"].queue_size == 20000
     assert loc["a"].window == "22:00-06:00"
-    assert p.sms_load["sms2"]["worst_case_endpoints"] == 40 + 20                # sms1 fails -> c moves to sms2
+    # sms1 fails -> c moves to sms2; counts include the default 25 % growth
+    assert p.sms_load["sms2"]["worst_case_endpoints"] == plan._grown(40, plan.DEFAULTS) + plan._grown(20, plan.DEFAULTS)
+    assert loc["a"].planned_endpoints == 18 and loc["a"].max_endpoints > loc["a"].endpoints
 
 
 def test_explicit_values_win():
@@ -70,8 +72,9 @@ def test_auto_falls_back_to_minimal_then_refuses():
     assert loc.telemetry == "minimal"
     d["locations"][0]["endpoints"] = 200
     msg = problems(d)
-    need = plan.min_cap_kbps(200, "minimal", {**plan.DEFAULTS})
-    assert f"need at least {need} kbit/s even at 'minimal'" in msg and "cap is 16" in msg
+    need = plan.min_cap_kbps(250, "minimal", {**plan.DEFAULTS})           # 200 + 25 % growth
+    assert f"250 endpoints (incl. 25 % growth) need at least {need} kbit/s even at 'minimal'" in msg
+    assert "cap of 16 kbit/s" in msg and "carries" in msg
 
 
 def test_explicit_level_that_does_not_fit_is_refused():
@@ -136,7 +139,8 @@ def test_standby_same_as_parent_refused():
 def test_sms_overload_with_failover_refused():
     d = make(defaults={"sms_capacity_endpoints": 50})
     msg = problems(d)
-    assert "exceeds sms_capacity_endpoints 50" in msg and "add an SMS" in msg
+    assert "exceeds its capacity of 50" in msg and "add an SMS" in msg
+    assert "needs at least 4 SMS of capacity 50 with failover; the plan has 3" in msg
 
 
 def test_single_sms_has_no_standby_and_warns():
@@ -184,7 +188,7 @@ def test_render_writes_consistent_files(tmp_path):
     assert eff["a"]["region"] == "sms3" and eff["a"]["settings"]["agent.eps"] == 2
     assert eff["a"]["sources"]["agent.eps"] == "group:a"
     report = (tmp_path / "plan.md").read_text()
-    assert "| a | sms3* | sms1* | 14 | 64 | 16* |" in report
+    assert "| a | sms3* | sms1* | 14 | " in report and "| 64 | 16* |" in report
 
     # re-rendering keeps hand-edited files and gives identical output
     (tmp_path / "inv/endpoints.yml").write_text("# mine\n")
@@ -204,12 +208,87 @@ def test_render_refuses_policy_that_breaks_a_lock(tmp_path):
 
 def test_production_example_plans():
     p = plan.from_file(ROOT / "deployment" / "deployment.yml")
-    assert len(p.sms) == 5 and len(p.locations) == 70 and sum(x.endpoints for x in p.locations) == 1000
-    sz = plan.sizing(p)
-    assert sz["indexer_node"]["count"] == 3 and sz["indexer_node"]["replicas"] == 2
+    # the shipped example plans cleanly, whatever its size
+    data = plan.load(ROOT / "deployment" / "deployment.yml")
+    assert len(p.sms) == len(data["sms"]) and len(p.locations) == len(data["locations"])
+    assert plan.sizing(p)["indexer_node"]["count"] == len(data["indexers"])
 
 
 def test_sizing_scales_with_retention():
     small = plan.sizing(plan.build(make(retention={"alerts_days": 90})))
     big = plan.sizing(plan.build(make(retention={"alerts_days": 400})))
     assert big["alerts_storage_gb"] > small["alerts_storage_gb"] * 4
+
+
+def test_endpoint_count_is_optional():
+    d = make()
+    del d["locations"][0]["endpoints"]
+    d["locations"][1]["endpoints"] = ""
+    loc = {x.name: x for x in plan.build(d).locations}
+    assert loc["a"].endpoints == plan.DEFAULTS["endpoints_per_location"] and "endpoints" in loc["a"].derived
+    assert loc["b"].endpoints == plan.DEFAULTS["endpoints_per_location"]
+    d["defaults"] = {"endpoints_per_location": 30}
+    assert plan.build(d).locations[0].endpoints == 30
+
+
+def test_growth_is_configurable():
+    d = make(defaults={"growth_percent": 0})
+    assert plan.build(d).locations[0].planned_endpoints == 14
+    d = make(defaults={"growth_percent": 100})
+    assert plan.build(d).locations[0].planned_endpoints == 28
+
+
+def test_per_sms_capacity_and_balancing():
+    d = make(sms=[{"name": "big", "address": "10.1.0.10", "capacity_endpoints": 4000},
+                  {"name": "small", "address": "10.2.0.10", "capacity_endpoints": 1000}])
+    for loc in d["locations"]:
+        loc.pop("sms", None)
+    p = plan.build(d)
+    # balancing by free capacity puts the largest location on the larger SMS
+    assert {x.name: x.sms for x in p.locations}["b"] == "big"
+    assert p.sms_load["big"]["capacity_endpoints"] == 4000
+    assert p.sms_load["small"]["room_endpoints"] == 1000 - p.sms_load["small"]["worst_case_endpoints"]
+    assert "unknown keys" in problems(make(sms=[{"name": "s", "address": "10.1.0.10", "cpu": 8}]))
+
+
+def test_traffic_and_sizing_model_overrides():
+    base = plan.build(make())
+    measured = plan.build(make(model={"events_per_day": {"standard": 2000}, "bytes_per_event": 120,
+                                      "sms_endpoints_per_vcpu": 10}))
+    a0, a1 = base.locations[0], measured.locations[0]
+    assert a1.utilisation < a0.utilisation and a1.max_endpoints > a0.max_endpoints
+    assert measured.traffic.events_per_day["minimal"] == 1500            # untouched levels keep their default
+    assert plan.sizing(measured)["sms_nodes"]["sms2"]["vcpu"] >= plan.sizing(base)["sms_nodes"]["sms2"]["vcpu"]
+    assert "model:" in problems(make(model={"bogus": 1}))
+    assert "unknown levels" in problems(make(model={"events_per_day": {"huge": 1}}))
+
+
+def test_eps_bounds_configurable():
+    p = plan.build(make(defaults={"eps_min": 5, "eps_max": 8}))
+    assert all(5 <= x.eps <= 8 for x in p.locations)
+    assert "eps_min must not exceed" in problems(make(defaults={"eps_min": 9, "eps_max": 8}))
+
+
+def test_sms_needed():
+    assert plan.sms_needed(1000, 1000) == 2          # failover needs a second SMS
+    assert plan.sms_needed(5000, 1000) == 10
+    assert plan.sms_needed(900, 1000, failover=False) == 1
+
+
+def test_no_locations_yet_is_a_warning():
+    p = plan.build(make(locations=[]))
+    assert p.locations == [] and any("no locations yet" in w for w in p.warnings)
+
+
+def test_scales_to_a_large_estate():
+    import time
+    sms = [{"name": f"sms{i}", "address": f"10.{i}.0.10", "capacity_endpoints": 4000} for i in range(1, 41)]
+    locs = [{"name": f"site{i:04d}", "relay": f"172.{16 + i // 250}.{i % 250}.5", "lan": f"172.{16 + i // 250}.{i % 250}.0/24",
+             "link_kbps": (64, 256, 2048)[i % 3], "endpoints": 25} for i in range(2000)]
+    start = time.time()
+    p = plan.build(make(sms=sms, locations=locs, indexers=["10.0.0.11", "10.0.0.12", "10.0.0.13", "10.0.0.14", "10.0.0.15"]))
+    assert time.time() - start < 10
+    assert len(p.locations) == 2000 and len({x.sms for x in p.locations}) == 40
+    loads = [v["planned_endpoints"] for v in p.sms_load.values()]
+    assert max(loads) - min(loads) <= 32                  # balanced to within about one location
+    assert plan.sizing(p)["endpoints"] == 50000

@@ -3,7 +3,7 @@ region: sms2
 description: 'loc023: 27 endpoints, 1536 kbit/s link, EDR cap 384 kbit/s'
 settings:
   telemetry.level: standard
-  agent.eps: 9
+  agent.eps: 7
   agent.queue_size: 20000
   bandwidth.cap_kbps: 384
   bandwidth.bulk_window: 22:00-06:00

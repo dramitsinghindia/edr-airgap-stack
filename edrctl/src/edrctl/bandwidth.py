@@ -14,24 +14,46 @@ from __future__ import annotations
 
 import ipaddress
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
-# Planning estimates per endpoint and day. Replace with values measured in the lab
-# (tests/e2e measures real bytes per agent at 64 kbps) before sizing production links.
-EVENTS_PER_DAY = {"minimal": 1500, "standard": 8000, "full": 40000}
-BYTES_PER_EVENT = 180          # after agent-side zlib compression + AES framing
-KEEPALIVE_BYTES = 400          # agent keep-alive incl. TCP/IP and TLS overhead
-INVENTORY_BYTES_PER_DAY = 150_000
-VELOCIRAPTOR_IDLE_BYTES_PER_DAY = 120_000
-TUNNEL_OVERHEAD = 1.08         # TLS record + TCP/IP overhead of the relay tunnel
+
+# Planning estimates per endpoint and day. They are defaults only: a deployment file overrides any of
+# them under `model:` (edrctl plan), e.g. with figures measured in the PoC or the e2e lab
+# (bandwidth-steady-state.json).
+@dataclass(frozen=True)
+class TrafficModel:
+    events_per_day: dict = field(default_factory=lambda: {"minimal": 1500, "standard": 8000, "full": 40000})
+    bytes_per_event: int = 180                  # after agent-side zlib compression + AES framing
+    keepalive_bytes: int = 400                  # agent keep-alive incl. TCP/IP and TLS overhead
+    inventory_bytes_per_day: int = 150_000
+    velociraptor_idle_bytes_per_day: int = 120_000
+    tunnel_overhead: float = 1.08               # TLS record + TCP/IP overhead of the relay tunnel
+
+    @classmethod
+    def from_dict(cls, d: dict | None) -> TrafficModel:
+        base = cls()
+        d = dict(d or {})
+        unknown = set(d) - {f for f in cls.__dataclass_fields__}
+        if unknown:
+            raise ValueError(f"unknown traffic model keys {sorted(unknown)}")
+        if "events_per_day" in d:
+            d["events_per_day"] = {**base.events_per_day, **d["events_per_day"]}
+        return cls(**{**base.__dict__, **d})
+
+
+DEFAULT_MODEL = TrafficModel()
+# kept for callers that read the defaults directly
+EVENTS_PER_DAY = DEFAULT_MODEL.events_per_day
+BYTES_PER_EVENT = DEFAULT_MODEL.bytes_per_event
 
 PORTS = {"wazuh": 1514, "wazuh_enroll": 1515, "velociraptor": 8000, "ssh": 22}
 
 
-def daily_bytes_per_endpoint(level: str = "standard", notify_seconds: int = 60) -> float:
-    keepalives = 86400 / notify_seconds * KEEPALIVE_BYTES
-    events = EVENTS_PER_DAY[level] * BYTES_PER_EVENT
-    return (keepalives + events + INVENTORY_BYTES_PER_DAY + VELOCIRAPTOR_IDLE_BYTES_PER_DAY) * TUNNEL_OVERHEAD
+def daily_bytes_per_endpoint(level: str = "standard", notify_seconds: int = 60, model: TrafficModel | None = None) -> float:
+    m = model or DEFAULT_MODEL
+    keepalives = 86400 / notify_seconds * m.keepalive_bytes
+    events = m.events_per_day[level] * m.bytes_per_event
+    return (keepalives + events + m.inventory_bytes_per_day + m.velociraptor_idle_bytes_per_day) * m.tunnel_overhead
 
 
 @dataclass
@@ -45,19 +67,22 @@ class Budget:
     utilisation: float
     max_endpoints: int
     avg_kbps: float
+    max_utilisation: float = 0.6
 
     def ok(self) -> bool:
-        return self.utilisation <= 0.6  # leave headroom for bursts, hunts and response
+        return self.utilisation <= self.max_utilisation  # the rest is headroom for bursts, hunts and response
 
 
-def budget(link_kbps: int, cap_kbps: int, endpoints: int, level: str = "standard", notify_seconds: int = 60) -> Budget:
+def budget(link_kbps: int, cap_kbps: int, endpoints: int, level: str = "standard", notify_seconds: int = 60,
+           model: TrafficModel | None = None, max_utilisation: float = 0.6) -> Budget:
     if cap_kbps > link_kbps:
         raise ValueError("cap cannot exceed link speed")
     cap_bytes_day = cap_kbps * 1000 / 8 * 86400
-    per = daily_bytes_per_endpoint(level, notify_seconds)
+    per = daily_bytes_per_endpoint(level, notify_seconds, model)
     demand = per * endpoints
     return Budget(link_kbps, cap_kbps, endpoints, level, cap_bytes_day / 1e6, demand / 1e6,
-                  demand / cap_bytes_day, int(cap_bytes_day * 0.6 // per), demand * 8 / 86400 / 1000)
+                  demand / cap_bytes_day, int(cap_bytes_day * max_utilisation // per), demand * 8 / 86400 / 1000,
+                  max_utilisation)
 
 
 def transfer_hours(size_mb: float, kbps: int) -> float:

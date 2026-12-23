@@ -2,13 +2,16 @@
 
 An enterprise EDR platform for **air-gapped networks**, built from proven open-source engines and
 the control plane they lack for this setting: signed offline updates, a regional hierarchy over
-slow WAN links (64 kbps - 1.5 Mbps), per-location relays and bandwidth caps.
+slow WAN links (tested down to a 32 kbit/s share), per-location relays and bandwidth caps.
 
-Configurable to any size: the number of Site Management Servers and indexer nodes, every location's link,
-cap and telemetry level are set in one [deployment file](deployment/deployment.yml) that the planner checks and
-turns into the Ansible inventory and policies. The reference configuration follows the purchaser's specification: **1,000 endpoints, 70 locations (scalable to 100), 5 regional
-Site Management Servers (SMS), one Global console with DR**, Windows / Windows Server / Linux / macOS /
-FreeBSD / container hosts.
+Nothing about its size is fixed. The number of Site Management Servers (SMS), indexer nodes, locations
+and endpoints, each location's link, cap and telemetry level, capacity per SMS, retention and the
+traffic model are all set in one [deployment file](deployment/deployment.yml). The planner
+(`edrctl plan`) checks the file, derives what is left out, leaves room for growth, reports what each
+location and SMS can still take, and generates the Ansible inventory and policies from it. To grow,
+add rows or SMS and re-plan.
+
+Platforms: Windows, Windows Server, Linux, macOS, FreeBSD and container hosts.
 
 ```mermaid
 flowchart LR
@@ -20,13 +23,13 @@ flowchart LR
     MST[Wazuh master + dashboard]
     GR[Global content repo<br/>staging -> test -> prod]
   end
-  subgraph SMS["N x Site Management Server (5 in the reference plan)"]
+  subgraph SMS["Site Management Servers (any number)"]
     WK[Wazuh worker]
     VR[Velociraptor server]
     TUN[mTLS tunnel endpoint]
     SR[SMS content repo]
   end
-  subgraph LOC["locations (70-100 in the reference plan)"]
+  subgraph LOC["Locations (any number)"]
     RL[Relay<br/>tunnel + cache + HTB cap]
     EP[Endpoints<br/>Wazuh, Sysmon, Velociraptor,<br/>Defender / ClamAV, Falco]
   end
@@ -44,7 +47,7 @@ flowchart LR
 
 | Path | What it is |
 |---|---|
-| [`edrctl/`](edrctl/) | Python control plane ([command reference](docs/edrctl-reference.md)): deployment planning, signed bundles and deltas, staged channels and rollback, tiered bandwidth-capped sync with re-verification, policy inheritance with locks, IOC import (STIX/OpenIOC/CSV), shaper generator, hash-chained audit log, fleet reports. 77 tests. |
+| [`edrctl/`](edrctl/) | Python control plane ([command reference](docs/edrctl-reference.md)): deployment planning, signed bundles and deltas, staged channels and rollback, tiered bandwidth-capped sync with re-verification, policy inheritance with locks, IOC import (STIX/OpenIOC/CSV), shaper generator, hash-chained audit log, fleet reports. 85 tests. |
 | [`configs/`](configs/) | Production configuration: Wazuh manager/agent/indexer templates, MITRE-mapped rules, active-response scripts (isolate/release, kill, encrypted quarantine) for Linux, FreeBSD, macOS and Windows, HAProxy mTLS tunnel, relay cache, ClamAV, Sysmon, auditd, Falco, Velociraptor artifacts, systemd units. |
 | [`deployment/`](deployment/) | The deployment description: Global, DR, indexers, any number of SMS, bandwidth defaults, retention, and the location register (CSV). `edrctl plan` checks it and generates the inventory, location policies and [sizing report](docs/deployment-plan.md). |
 | [`ansible/`](ansible/) | Deployment of every tier from an offline admin host: PKI, indexer cluster, Global, DR, every SMS, relays, Linux endpoints, offline update import. ansible-lint production profile. |

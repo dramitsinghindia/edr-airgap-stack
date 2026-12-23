@@ -2,7 +2,7 @@
 - name: Site Management Servers - Wazuh worker, TLS tunnel, Velociraptor, content repo, shaper
   hosts: sms
   become: true
-  serial: 1          # one region at a time
+  serial: "{{ edr_sms_batch | default(1) }}"   # one region at a time by default; -e edr_sms_batch=2 to go faster
   # Tags let one part be re-applied, e.g. --tags wazuh_manager after re-issuing enrollment
   # certificates, or --tags shaper after a location's cap changed (docs/user-manual.md, 3.3).
   roles:

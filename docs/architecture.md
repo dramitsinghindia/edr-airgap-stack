@@ -2,14 +2,16 @@
 
 ## Tiers
 
+Every count below is set in `deployment/deployment.yml`; none is a limit of the design.
+
 | Tier | Count | Runs | Purpose |
 |---|---|---|---|
 | Staging PC | 1, outside the air gap | `edrctl bundle build` | Downloads vendor content, checks vendor signatures, adds the purchaser's signature, writes full + delta archives to removable media. |
 | Global | 1 + DR | Wazuh master + API, Wazuh dashboard, Global content repo, backups | Single console, policy source, cluster master, Global repository with staging/test/prod channels. |
-| Indexer | 3 (Global) | Wazuh indexer (OpenSearch) | Central alert store (400 days), vulnerability states, snapshots to DR. |
-| SMS | 5 (one per region) | Wazuh worker, HAProxy mTLS tunnel endpoint, Velociraptor server + forwarder, SMS content repo, HTB shaper | Regional analysis, response, hunting, content distribution; works when its link to Global is down. |
-| Relay | 1 per location (70-100) | HAProxy (tunnel client), nginx cache, rsync pull, HTB shaper | Single egress of the location's EDR traffic; caches every update once; enforces the location cap. |
-| Endpoint | 1,000 - 1,500 | Wazuh agent, Sysmon (Windows), Velociraptor client, Defender (Windows) / ClamAV (Linux, FreeBSD), XProtect (macOS), Falco (container hosts) | Prevention, telemetry, detection, response. |
+| Indexer | 1, or 3 or more (Global) | Wazuh indexer (OpenSearch) | Central alert store (retention configurable), vulnerability states, snapshots to DR. |
+| SMS | any number (one per region) | Wazuh worker, HAProxy mTLS tunnel endpoint, Velociraptor server + forwarder, SMS content repo, HTB shaper | Regional analysis, response, hunting, content distribution; works when its link to Global is down. |
+| Relay | 1 per location | HAProxy (tunnel client), nginx cache, rsync pull, HTB shaper | Single egress of the location's EDR traffic; caches every update once; enforces the location cap. |
+| Endpoint | any number | Wazuh agent, Sysmon (Windows), Velociraptor client, Defender (Windows) / ClamAV (Linux, FreeBSD), XProtect (macOS), Falco (container hosts) | Prevention, telemetry, detection, response. |
 
 ## Data flows
 
@@ -51,8 +53,9 @@ workers and agents fetch it on check-in.
 
 Sizing follows from the deployment plan: `edrctl plan render ... --report docs/deployment-plan.md` lists the
 vCPU, RAM and disk of every node, derived from the endpoint count, the telemetry level of each location, the
-retention periods and the load each SMS carries when a neighbour fails. For the reference design (1,000
-endpoints, 70 locations, 5 SMS, 3 indexers, alerts kept 400 days) see [deployment-plan.md](deployment-plan.md).
+retention periods, the planned growth and the load each SMS carries when a neighbour fails. The plan of the
+example deployment file is in [deployment-plan.md](deployment-plan.md); the hardware ratios can be changed
+under `model:` in the deployment file.
 The figures are planning estimates; confirm them with the PoC measurements (`bandwidth-steady-state.json` from the
 e2e lab and the per-endpoint figures measured on the purchaser's endpoints).
 

@@ -82,16 +82,21 @@ def cmd_plan_check(a):
         _print({"plan": p.to_dict(), "sizing": plan.sizing(p)})
         return 0
     sz = plan.sizing(p)
-    print(f"{p.name}: {sz['endpoints']} endpoints, {sz['locations']} locations, {sz['sms']} SMS, "
-          f"{len(p.indexers)} indexer node(s), DR {'yes' if p.dr_address else 'no'}")
+    g = p.defaults["growth_percent"]
+    print(f"{p.name}: {sz['endpoints']} endpoints ({sz['planned_endpoints']} with {g} % growth), {sz['locations']} locations, "
+          f"{sz['sms']} SMS, {len(p.indexers)} indexer node(s), DR {'yes' if p.dr_address else 'no'}")
+    print(f"  {'SMS':<10}{'locations':>10}{'endpoints':>10}{'if a neighbour fails':>22}{'capacity':>10}{'room':>7}")
     for s in p.sms:
         ld = p.sms_load[s["name"]]
-        print(f"  {s['name']:<10} {ld['locations']:>3} locations  {ld['primary_endpoints']:>5} endpoints  "
-              f"{ld['worst_case_endpoints']:>5} if {ld['worst_case_if_failed'] or '-'} fails")
-    print(f"  {'location':<16}{'sms':<8}{'standby':<9}{'endp':>5}{'link':>6}{'cap':>5}  {'level':<9}{'eps':>4}{'use':>6}")
+        fail = f"{ld['worst_case_endpoints']} ({ld['worst_case_if_failed'] or '-'} down)"
+        print(f"  {s['name']:<10}{ld['locations']:>10}{ld['primary_endpoints']:>10}{fail:>22}"
+              f"{ld['capacity_endpoints']:>10}{ld['room_endpoints']:>7}")
+    print(f"  {'location':<16}{'sms':<8}{'standby':<9}{'endp':>5}{'max':>6}{'link':>6}{'cap':>5}  {'level':<9}{'eps':>4}{'use':>6}")
     for loc in sorted(p.locations, key=lambda x: (x.sms, x.name)):
-        print(f"  {loc.name:<16}{loc.sms:<8}{loc.standby or '-':<9}{loc.endpoints:>5}{loc.link_kbps:>6}{loc.cap_kbps:>5}  "
-              f"{loc.telemetry:<9}{loc.eps:>4}{loc.utilisation:>6.0%}")
+        est = "~" if "endpoints" in loc.derived else " "
+        print(f"  {loc.name:<16}{loc.sms:<8}{loc.standby or '-':<9}{est}{loc.endpoints:>4}{loc.max_endpoints:>6}"
+              f"{loc.link_kbps:>6}{loc.cap_kbps:>5}  {loc.telemetry:<9}{loc.eps:>4}{loc.utilisation:>6.0%}")
+    print("  (~ = assumed endpoint count; max = endpoints the cap carries at that level; use includes growth)")
     for w in p.warnings:
         print(f"warning: {w}")
     print("plan OK")
@@ -294,10 +299,13 @@ edrctl sync --upstream edr@sms1:/srv/edr-repo --bwlimit-kbps 16 --window 22:00-0
                         formatter_class=RAW)
     pl = pl.add_subparsers(dest="sub", required=True, metavar="SUBCOMMAND")
     s = _cmd(pl, "check", "validate a deployment file and show the derived plan", """
-Validate deployment.yml (and its locations CSV), derive what was left out - each location's SMS, standby
-SMS, EDR cap, telemetry level and event rate - and check that it can work: every location fits its cap,
-every SMS can carry its locations plus a failed neighbour's, no duplicate names, addresses or
-overlapping LANs, and 1 or 3+ indexer nodes. Exit code 2 with every problem listed when it cannot work.""", """
+Validate deployment.yml (and its locations CSV), derive what was left out - each location's endpoint
+count, SMS, standby SMS, EDR cap, telemetry level and event rate - and check that it can work with the
+planned growth: every location fits its cap, every SMS can carry its locations plus a failed
+neighbour's, no duplicate names, addresses or overlapping LANs, and 1 or 3+ indexer nodes. Shows the
+room left on every SMS and location, and how many SMS the estate needs if it does not fit.
+No size is built in: SMS, indexers, locations, capacities and the traffic model all come from the file.
+Exit code 2 with every problem listed when the plan cannot work.""", """
 edrctl plan check deployment/deployment.yml
 edrctl plan check deployment/deployment.yml --json > plan.json""")
     s.add_argument("deployment", help="deployment file (YAML); see deployment/deployment.yml")
@@ -433,6 +441,9 @@ def main(argv=None) -> int:
     except EdrError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    except BrokenPipeError:          # output piped into head/less that exited early
+        sys.stderr.close()
+        return 0
     return rc or 0
 
 

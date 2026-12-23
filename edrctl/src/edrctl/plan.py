@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import csv
 import ipaddress
+import math
 import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -40,6 +41,8 @@ WINDOW_RE = re.compile(rf"^(always|{_HHMM}-{_HHMM}(,{_HHMM}-{_HHMM})*)$")   # as
 # only used where asked for, per location or as defaults.telemetry.
 LEVEL_ORDER = ("standard", "minimal")
 
+# Every number here is a default: the deployment file overrides it (defaults:, model:). Nothing limits
+# how many SMS, indexer nodes, locations or endpoints a plan has.
 DEFAULTS = {
     "cap_percent": 25,             # EDR share of each location link
     "cap_min_kbps": 16,            # never plan a location below this (unless the link itself is slower)
@@ -48,17 +51,33 @@ DEFAULTS = {
     "telemetry": "auto",           # auto | minimal | standard | full
     "transfer_window": "22:00-06:00",
     "notify_seconds": 60,
-    "sms_capacity_endpoints": 1000,  # endpoints one SMS may carry, including a failed neighbour's
+    "endpoints_per_location": 10,  # assumed where a location gives no endpoint count
+    "growth_percent": 25,          # every check leaves room for this much growth without re-planning
+    "sms_capacity_endpoints": 1000,  # endpoints one SMS may carry incl. a failed neighbour's (per SMS: capacity_endpoints)
     "sync_bwlimit_percent": 75,    # share of the cap content sync may use inside its window
+    "eps_min": 2,                  # bounds of the derived per-agent event rate
+    "eps_max": 100,
 }
-TOP_KEYS = {"name", "description", "global", "dr", "indexers", "sms", "defaults", "retention", "locations", "locations_csv"}
+TOP_KEYS = {"name", "description", "global", "dr", "indexers", "sms", "defaults", "retention", "model",
+            "locations", "locations_csv"}
 LOC_KEYS = {"name", "relay", "lan", "link_kbps", "endpoints", "sms", "standby", "cap_kbps", "telemetry", "window", "eps"}
+SMS_KEYS = {"name", "address", "host", "capacity_endpoints"}
 RETENTION = {"alerts_days": 400, "telemetry_days": 180}
 
-# Planning figures for the sizing report (replace with PoC measurements).
-ALERT_RATIO = 0.03             # share of collected events that become indexed alerts
-ALERT_DOC_BYTES = 1500         # indexed alert incl. index overhead
-ARCHIVE_EVENT_BYTES = 400      # raw event in SMS archives (compressed on disk)
+# Sizing figures (model: in the deployment file overrides them, e.g. with PoC measurements)
+SIZING = {
+    "alert_ratio": 0.03,                 # share of collected events that become indexed alerts
+    "alert_doc_bytes": 1500,             # indexed alert incl. index overhead
+    "archive_event_bytes": 400,          # raw event in SMS archives (compressed on disk)
+    "sms_endpoints_per_vcpu": 60,
+    "sms_endpoints_per_gb_ram": 30,
+    "sms_min_vcpu": 4,
+    "sms_min_ram_gb": 8,
+    "indexer_events_per_day_per_vcpu": 1_000_000,
+    "indexer_ram_gb_per_vcpu": 2,
+    "indexer_min_vcpu": 8,
+    "disk_margin": 1.3,                  # free-space margin on every data disk
+}
 
 
 class PlanError(EdrError):
@@ -86,6 +105,8 @@ class Location:
     sync_bwlimit_kbps: int = 0
     utilisation: float = 0.0
     daily_mb: float = 0.0
+    planned_endpoints: int = 0     # endpoints incl. planned growth: what every check uses
+    max_endpoints: int = 0         # what the cap carries at the chosen telemetry level
     derived: list = field(default_factory=list)   # which values the planner chose
 
 
@@ -100,7 +121,9 @@ class Plan:
     retention: dict
     locations: list      # [Location]
     warnings: list
-    sms_load: dict       # name -> {primary, worst_case, failed_neighbour, locations, downlink_kbps}
+    sms_load: dict       # name -> {primary, worst_case, failed_neighbour, locations, downlink_kbps, capacity, room}
+    traffic: bandwidth.TrafficModel = field(default_factory=bandwidth.TrafficModel)
+    sizing_model: dict = field(default_factory=lambda: dict(SIZING))
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -165,29 +188,44 @@ def _cap(link: int, d: dict) -> int:
     return int(min(cap, d["cap_max_kbps"], link))
 
 
-def _level(loc: Location, d: dict) -> tuple[str, float]:
+def _budget(link, cap, endpoints, level, d, m):
+    return bandwidth.budget(link, cap, endpoints, level, d["notify_seconds"], m, float(d["max_utilisation"]))
+
+
+def _level(loc: Location, d: dict, m) -> tuple[str, float]:
     for lvl in LEVEL_ORDER:
-        b = bandwidth.budget(loc.link_kbps, loc.cap_kbps, loc.endpoints, lvl, d["notify_seconds"])
-        if b.utilisation <= d["max_utilisation"]:
+        b = _budget(loc.link_kbps, loc.cap_kbps, loc.planned_endpoints, lvl, d, m)
+        if b.ok():
             return lvl, b.utilisation
-    b = bandwidth.budget(loc.link_kbps, loc.cap_kbps, loc.endpoints, "minimal", d["notify_seconds"])
-    return "", b.utilisation
+    return "", _budget(loc.link_kbps, loc.cap_kbps, loc.planned_endpoints, "minimal", d, m).utilisation
 
 
-def min_cap_kbps(endpoints: int, level: str, d: dict) -> int:
+def min_cap_kbps(endpoints: int, level: str, d: dict, m=None) -> int:
     """Smallest cap (kbit/s) that carries ``endpoints`` at ``level`` within the utilisation limit."""
-    per_day = bandwidth.daily_bytes_per_endpoint(level, d["notify_seconds"]) * endpoints
-    return int(per_day * 8 / 86400 / 1000 / d["max_utilisation"]) + 1
+    per_day = bandwidth.daily_bytes_per_endpoint(level, d["notify_seconds"], m) * endpoints
+    return int(per_day * 8 / 86400 / 1000 / float(d["max_utilisation"])) + 1
 
 
-def _eps(cap_kbps: int, endpoints: int) -> int:
+def _eps(cap_kbps: int, endpoints: int, d: dict, m) -> int:
     """Each endpoint's fair share of the cap, in events per second (Wazuh client buffer drain rate).
 
     Bursts above the share wait in the agent's local buffer instead of the WAN queue, which keeps
     alerts and keep-alives moving on slow links (see docs/bandwidth.md, restart bursts).
     """
-    share = cap_kbps * 1000 / 8 / max(endpoints, 1) / bandwidth.BYTES_PER_EVENT
-    return int(max(2, min(100, share)))
+    share = cap_kbps * 1000 / 8 / max(endpoints, 1) / m.bytes_per_event
+    return int(max(d["eps_min"], min(d["eps_max"], share)))
+
+
+def _grown(n: int, d: dict) -> int:
+    return math.ceil(n * (1 + d["growth_percent"] / 100))
+
+
+def sms_needed(total_planned: int, capacity: int, failover: bool = True) -> int:
+    """SMS needed for ``total_planned`` endpoints when each can carry ``capacity`` including a failed
+    neighbour's share (standby ring: one failure doubles one SMS's load)."""
+    if not failover:
+        return max(1, math.ceil(total_planned / capacity))
+    return max(2, math.ceil(2 * total_planned / capacity))
 
 
 def build(data: dict) -> Plan:
@@ -206,6 +244,23 @@ def build(data: dict) -> Plan:
         problems.append("defaults.transfer_window must be HH:MM-HH:MM[,HH:MM-HH:MM...] or 'always'")
     if not 0 < float(d["max_utilisation"]) <= 1:
         problems.append("defaults.max_utilisation must be between 0 and 1")
+    for k in ("cap_percent", "cap_min_kbps", "cap_max_kbps", "notify_seconds", "endpoints_per_location",
+              "sms_capacity_endpoints", "sync_bwlimit_percent", "eps_min", "eps_max"):
+        d[k] = _int(d[k], f"defaults.{k}", problems, minimum=0 if k == "endpoints_per_location" else 1)
+    d["growth_percent"] = _int(d["growth_percent"], "defaults.growth_percent", problems, minimum=0)
+    if d["eps_min"] > d["eps_max"]:
+        problems.append("defaults.eps_min must not exceed eps_max")
+    model = dict(data.get("model") or {})
+    sizing_model = {**SIZING, **{k: model.pop(k) for k in list(model) if k in SIZING}}
+    try:
+        traffic = bandwidth.TrafficModel.from_dict(model)
+        bad_levels = set(traffic.events_per_day) - set(policy.LEVELS)
+        if bad_levels:
+            problems.append(f"model.events_per_day: unknown levels {sorted(bad_levels)}")
+    except (TypeError, ValueError) as exc:
+        problems.append(f"model: {exc} (traffic keys: {sorted(bandwidth.TrafficModel.__dataclass_fields__)}; "
+                        f"sizing keys: {sorted(SIZING)})")
+        traffic = bandwidth.TrafficModel()
     retention = {**RETENTION, **(data.get("retention") or {})}
     for k in ("alerts_days", "telemetry_days"):
         retention[k] = _int(retention[k], f"retention.{k}", problems)
@@ -234,8 +289,14 @@ def build(data: dict) -> Plan:
             continue
         if not NAME_RE.match(str(s["name"])):
             problems.append(f"sms[{i}]: name {s['name']!r} must be lower-case letters, digits and '-'")
+        extra = set(s) - SMS_KEYS
+        if extra:
+            problems.append(f"sms {s['name']}: unknown keys {sorted(extra)} (allowed: {sorted(SMS_KEYS)})")
+        cap = s.get("capacity_endpoints")
         sms.append({"name": str(s["name"]), "address": _ip(s.get("address"), f"sms {s['name']}", problems),
-                    "host": str(s.get("host") or f"edr-{s['name']}")})
+                    "host": str(s.get("host") or f"edr-{s['name']}"),
+                    "capacity_endpoints": _int(cap, f"sms {s['name']}.capacity_endpoints", problems)
+                    if cap else d["sms_capacity_endpoints"]})
     if not sms:
         problems.append("sms: at least one Site Management Server is required")
     sms_names = [s["name"] for s in sms]
@@ -246,13 +307,14 @@ def build(data: dict) -> Plan:
         extra = set(raw) - LOC_KEYS
         if extra:
             problems.append(f"{where}: unknown keys {sorted(extra)} (allowed: {sorted(LOC_KEYS)})")
-        missing = [k for k in ("name", "relay", "lan", "link_kbps", "endpoints") if not raw.get(k) and raw.get(k) != 0]
+        missing = [k for k in ("name", "relay", "lan", "link_kbps") if not raw.get(k) and raw.get(k) != 0]
         if missing:
             problems.append(f"{where}: missing {missing}")
             continue
         loc = Location(name=str(raw["name"]), relay=_ip(raw["relay"], f"{where}.relay", problems), lan=str(raw["lan"]),
                        link_kbps=_int(raw["link_kbps"], f"{where}.link_kbps", problems),
-                       endpoints=_int(raw["endpoints"], f"{where}.endpoints", problems, minimum=0),
+                       endpoints=_int(raw["endpoints"], f"{where}.endpoints", problems, minimum=0)
+                       if raw.get("endpoints") not in (None, "") else -1,
                        sms=str(raw.get("sms") or ""), standby=str(raw.get("standby") or ""),
                        cap_kbps=_int(raw["cap_kbps"], f"{where}.cap_kbps", problems) if raw.get("cap_kbps") else 0,
                        telemetry=str(raw.get("telemetry") or ""), window=str(raw.get("window") or ""),
@@ -291,21 +353,36 @@ def build(data: dict) -> Plan:
             nets.append((loc.name, ipaddress.ip_network(loc.lan)))
         except ValueError:
             pass
-    for a in range(len(nets)):
-        for b in range(a + 1, len(nets)):
-            if nets[a][1].overlaps(nets[b][1]):
-                problems.append(f"LANs of {nets[a][0]} ({nets[a][1]}) and {nets[b][0]} ({nets[b][1]}) overlap")
+    # sorted sweep: networks overlap only if one starts before the previous ones end (scales to any count)
+    for version in (4, 6):
+        ordered = sorted((n for n in nets if n[1].version == version), key=lambda x: (x[1].network_address, x[1].prefixlen))
+        reach = None
+        for name_, net in ordered:
+            if reach and net.network_address <= reach[1].broadcast_address:
+                problems.append(f"LANs of {reach[0]} ({reach[1]}) and {name_} ({net}) overlap")
+            if not reach or net.broadcast_address > reach[1].broadcast_address:
+                reach = (name_, net)
+    if not locations:
+        warnings.append("no locations yet: add them under locations: or in locations_csv")
     if problems:
         raise PlanError(problems)
 
-    # -- derive: SMS assignment (largest locations first onto the least loaded SMS), standby ring
+    # -- endpoint counts: given, or the default per location; every check uses the count plus growth
+    for loc in locations:
+        if loc.endpoints < 0:
+            loc.endpoints = d["endpoints_per_location"]
+            loc.derived.append("endpoints")
+        loc.planned_endpoints = _grown(loc.endpoints, d)
+
+    # -- derive: SMS assignment (largest locations first onto the SMS with most free capacity), standby ring
+    capacity = {s["name"]: s["capacity_endpoints"] for s in sms}
     load = {s: 0 for s in sms_names}
     for loc in locations:
         if loc.sms:
-            load[loc.sms] += loc.endpoints
-    for loc in sorted((x for x in locations if not x.sms), key=lambda x: (-x.endpoints, x.name)):
-        loc.sms = min(sms_names, key=lambda s: (load[s], sms_names.index(s)))
-        load[loc.sms] += loc.endpoints
+            load[loc.sms] += loc.planned_endpoints
+    for loc in sorted((x for x in locations if not x.sms), key=lambda x: (-x.planned_endpoints, x.name)):
+        loc.sms = min(sms_names, key=lambda s: (load[s] / capacity[s], sms_names.index(s)))
+        load[loc.sms] += loc.planned_endpoints
         loc.derived.append("sms")
     for loc in locations:
         if not loc.standby and len(sms_names) > 1:
@@ -323,68 +400,80 @@ def build(data: dict) -> Plan:
         if not loc.window:
             loc.window = str(d["transfer_window"])
             loc.derived.append("window")
-        if loc.endpoints == 0:
-            loc.telemetry = loc.telemetry or "standard"
-            warnings.append(f"location {loc.name}: no endpoints yet")
-        elif loc.telemetry:
-            b = bandwidth.budget(loc.link_kbps, loc.cap_kbps, loc.endpoints, loc.telemetry, d["notify_seconds"])
-            loc.utilisation = b.utilisation
-            if b.utilisation > d["max_utilisation"]:
+        n = loc.planned_endpoints
+        growth = f" (incl. {d['growth_percent']} % growth)" if d["growth_percent"] else ""
+        if loc.telemetry:
+            loc.utilisation = _budget(loc.link_kbps, loc.cap_kbps, n, loc.telemetry, d, traffic).utilisation
+            if loc.utilisation > d["max_utilisation"]:
                 problems.append(
-                    f"location {loc.name}: {loc.endpoints} endpoints at '{loc.telemetry}' need about "
-                    f"{min_cap_kbps(loc.endpoints, loc.telemetry, d)} kbit/s, cap is {loc.cap_kbps} kbit/s")
+                    f"location {loc.name}: {n} endpoints{growth} at '{loc.telemetry}' need about "
+                    f"{min_cap_kbps(n, loc.telemetry, d, traffic)} kbit/s, cap is {loc.cap_kbps} kbit/s")
         else:
             wanted = d["telemetry"]
             if wanted == "auto":
-                lvl, util = _level(loc, d)
+                lvl, util = _level(loc, d, traffic)
                 if not lvl:
+                    fits = _budget(loc.link_kbps, loc.cap_kbps, 1, "minimal", d, traffic).max_endpoints
                     problems.append(
-                        f"location {loc.name}: {loc.endpoints} endpoints need at least "
-                        f"{min_cap_kbps(loc.endpoints, 'minimal', d)} kbit/s even at 'minimal' telemetry; the cap is "
-                        f"{loc.cap_kbps} kbit/s of a {loc.link_kbps} kbit/s link - raise cap_kbps or the link")
+                        f"location {loc.name}: {n} endpoints{growth} need at least "
+                        f"{min_cap_kbps(n, 'minimal', d, traffic)} kbit/s even at 'minimal' telemetry; the cap of "
+                        f"{loc.cap_kbps} kbit/s ({loc.link_kbps} kbit/s link) carries {fits} - raise cap_kbps or the link")
                     continue
                 loc.telemetry, loc.utilisation = lvl, util
             else:
                 loc.telemetry = wanted
-                b = bandwidth.budget(loc.link_kbps, loc.cap_kbps, loc.endpoints, wanted, d["notify_seconds"])
-                loc.utilisation = b.utilisation
-                if b.utilisation > d["max_utilisation"]:
-                    problems.append(f"location {loc.name}: '{wanted}' telemetry needs about "
-                                    f"{min_cap_kbps(loc.endpoints, wanted, d)} kbit/s, cap is {loc.cap_kbps} kbit/s")
+                loc.utilisation = _budget(loc.link_kbps, loc.cap_kbps, n, wanted, d, traffic).utilisation
+                if loc.utilisation > d["max_utilisation"]:
+                    problems.append(f"location {loc.name}: '{wanted}' telemetry for {n} endpoints{growth} needs about "
+                                    f"{min_cap_kbps(n, wanted, d, traffic)} kbit/s, cap is {loc.cap_kbps} kbit/s")
             loc.derived.append("telemetry")
+        loc.max_endpoints = _budget(loc.link_kbps, loc.cap_kbps, 1, loc.telemetry, d, traffic).max_endpoints
         if not loc.eps:
-            loc.eps = _eps(loc.cap_kbps, loc.endpoints)
+            loc.eps = _eps(loc.cap_kbps, max(n, 1), d, traffic)
             loc.derived.append("eps")
         loc.queue_size = 50000 if loc.telemetry == "minimal" or loc.link_kbps <= 128 else 20000
         loc.sync_bwlimit_kbps = max(8, loc.cap_kbps * int(d["sync_bwlimit_percent"]) // 100)
-        loc.daily_mb = round(bandwidth.daily_bytes_per_endpoint(loc.telemetry, d["notify_seconds"]) * loc.endpoints / 1e6, 2)
+        loc.daily_mb = round(bandwidth.daily_bytes_per_endpoint(loc.telemetry, d["notify_seconds"], traffic)
+                             * loc.endpoints / 1e6, 2)
         loc.utilisation = round(loc.utilisation, 3)
         if loc.cap_kbps < 8:
             warnings.append(f"location {loc.name}: cap {loc.cap_kbps} kbit/s leaves almost no room for hunts and updates")
 
-    # -- SMS load with one SMS failed (its locations move to their standby)
+    # -- SMS load with one SMS failed (its locations move to their standby); counts include growth
     sms_load = {}
+    overloaded = []
     for s in sms_names:
         mine = [loc for loc in locations if loc.sms == s]
-        primary = sum(loc.endpoints for loc in mine)
+        primary = sum(loc.planned_endpoints for loc in mine)
         worst, worst_from = primary, ""
         for failed in sms_names:
             if failed == s:
                 continue
-            extra = sum(loc.endpoints for loc in locations if loc.sms == failed and loc.standby == s)
+            extra = sum(loc.planned_endpoints for loc in locations if loc.sms == failed and loc.standby == s)
             if primary + extra > worst:
                 worst, worst_from = primary + extra, failed
         served = [loc for loc in locations if s in (loc.sms, loc.standby)]
-        sms_load[s] = {"primary_endpoints": primary, "worst_case_endpoints": worst, "worst_case_if_failed": worst_from,
+        cap = capacity[s]
+        sms_load[s] = {"primary_endpoints": sum(loc.endpoints for loc in mine), "planned_endpoints": primary,
+                       "worst_case_endpoints": worst, "worst_case_if_failed": worst_from,
+                       "capacity_endpoints": cap, "room_endpoints": max(0, cap - worst),
                        "locations": len(mine), "standby_for": len(served) - len(mine),
                        "downlink_kbps": sum(loc.cap_kbps for loc in mine)}
-        if worst > d["sms_capacity_endpoints"]:
-            problems.append(f"SMS {s}: {worst} endpoints if {worst_from or 'nothing'} fails exceeds "
-                            f"sms_capacity_endpoints {d['sms_capacity_endpoints']} - add an SMS or move locations")
+        if worst > cap:
+            overloaded.append(s)
+            problems.append(f"SMS {s}: {worst} endpoints (incl. growth) if {worst_from or 'nothing'} fails exceeds its "
+                            f"capacity of {cap} - move locations, raise capacity_endpoints, or add an SMS")
+    if overloaded:
+        total = sum(loc.planned_endpoints for loc in locations)
+        avg_cap = sum(capacity.values()) // len(capacity)
+        need = sms_needed(total, avg_cap, failover=len(sms_names) > 1)
+        if need > len(sms_names):
+            problems.append(f"the estate ({total} endpoints incl. growth) needs at least {need} SMS of capacity "
+                            f"{avg_cap} with failover; the plan has {len(sms_names)}")
     if problems:
         raise PlanError(problems)
     return Plan(name, global_address, dr_address, idx, sms, d, retention, locations,
-                [w for w in warnings if w], sms_load)
+                [w for w in warnings if w], sms_load, traffic, sizing_model)
 
 
 def _unique(problems, what, values):
@@ -401,33 +490,39 @@ def from_file(path: Path) -> Plan:
 
 # ------------------------------------------------------------------ sizing
 
+def _even_up(x: float, step: int = 2) -> int:
+    return int(math.ceil(x / step) * step)
+
+
 def sizing(p: Plan) -> dict:
+    """Hardware per node, proportional to the plan (figures from SIZING, overridable under model:)."""
+    z, ev = p.sizing_model, p.traffic.events_per_day
     total = sum(loc.endpoints for loc in p.locations)
-    events_day = sum(policy_events(loc.telemetry) * loc.endpoints for loc in p.locations)
-    alerts_gb = events_day * ALERT_RATIO * ALERT_DOC_BYTES * p.retention["alerts_days"] / 1e9
+    planned = sum(loc.planned_endpoints for loc in p.locations)
+    events_day = sum(ev[loc.telemetry] * loc.planned_endpoints for loc in p.locations)
+    alerts_gb = events_day * z["alert_ratio"] * z["alert_doc_bytes"] * p.retention["alerts_days"] / 1e9
     replicas = 2 if len(p.indexers) >= 3 else 1
-    per_index_node_gb = alerts_gb * replicas / len(p.indexers) * 1.3   # 30 % free-space margin
+    per_index_node_gb = alerts_gb * replicas / len(p.indexers) * z["disk_margin"]
     sms = {}
     for s in p.sms:
         n = p.sms_load[s["name"]]["worst_case_endpoints"]
-        ev = sum(policy_events(loc.telemetry) * loc.endpoints for loc in p.locations if loc.sms == s["name"])
-        archive_gb = ev * ARCHIVE_EVENT_BYTES * p.retention["telemetry_days"] / 1e9
-        vcpu, ram = (4, 8) if n <= 250 else (8, 16) if n <= 600 else (12, 32) if n <= 1200 else (16, 64)
-        sms[s["name"]] = {"vcpu": vcpu, "ram_gb": ram, "disk_gb": int(max(200, archive_gb * 1.3 + 100)),
-                          "endpoints_worst_case": n}
-    idx_vcpu, idx_ram = (8, 16) if total <= 1500 else (8, 32) if total <= 5000 else (16, 64)
+        sms_ev = sum(ev[loc.telemetry] * loc.planned_endpoints for loc in p.locations if loc.sms == s["name"])
+        archive_gb = sms_ev * z["archive_event_bytes"] * p.retention["telemetry_days"] / 1e9
+        sms[s["name"]] = {
+            "vcpu": max(z["sms_min_vcpu"], _even_up(n / z["sms_endpoints_per_vcpu"])),
+            "ram_gb": max(z["sms_min_ram_gb"], _even_up(n / z["sms_endpoints_per_gb_ram"], 4)),
+            "disk_gb": int(max(200, archive_gb * z["disk_margin"] + 100)),
+            "endpoints_worst_case": n,
+        }
+    idx_vcpu = max(z["indexer_min_vcpu"], _even_up(events_day / max(len(p.indexers), 1) / z["indexer_events_per_day_per_vcpu"]))
     return {
-        "endpoints": total, "locations": len(p.locations), "sms": len(p.sms),
+        "endpoints": total, "planned_endpoints": planned, "locations": len(p.locations), "sms": len(p.sms),
         "events_per_day": int(events_day), "alerts_storage_gb": round(alerts_gb, 1),
-        "indexer_node": {"count": len(p.indexers), "vcpu": idx_vcpu, "ram_gb": idx_ram,
+        "indexer_node": {"count": len(p.indexers), "vcpu": idx_vcpu, "ram_gb": idx_vcpu * z["indexer_ram_gb_per_vcpu"],
                          "disk_gb": int(max(200, per_index_node_gb + 50)), "replicas": replicas},
         "sms_nodes": sms,
         "relay": {"vcpu": 2, "ram_gb": 2, "disk_gb": 50},
     }
-
-
-def policy_events(level: str) -> int:
-    return bandwidth.EVENTS_PER_DAY[level]
 
 
 # ------------------------------------------------------------------ rendering
@@ -544,24 +639,27 @@ def report_markdown(p: Plan, src: str) -> str:
         "",
         f"<!-- {GENERATED.format(src=src)} -->",
         "",
-        f"**{sz['endpoints']} endpoints** in **{sz['locations']} locations**, **{sz['sms']} SMS**, "
-        f"**{len(p.indexers)} indexer node(s)**, DR {'yes' if p.dr_address else 'no'}. "
-        f"Alerts kept {p.retention['alerts_days']} days, raw telemetry {p.retention['telemetry_days']} days.",
+        f"**{sz['endpoints']} endpoints** ({sz['planned_endpoints']} planned with {p.defaults['growth_percent']} % growth) "
+        f"in **{sz['locations']} locations**, **{sz['sms']} SMS**, **{len(p.indexers)} indexer node(s)**, "
+        f"DR {'yes' if p.dr_address else 'no'}. Alerts kept {p.retention['alerts_days']} days, raw telemetry "
+        f"{p.retention['telemetry_days']} days.",
         "",
-        "Values marked * were derived by the planner (not set in the deployment file). Traffic figures are",
-        "planning estimates (`edrctl/src/edrctl/bandwidth.py`); replace them with PoC measurements.",
+        "Values marked * were derived by the planner (not set in the deployment file); endpoint counts marked * are",
+        "the assumed default. All checks include the planned growth. Traffic and sizing figures are the model in",
+        "the deployment file (`model:`), or the defaults in `edrctl/src/edrctl/bandwidth.py` and `plan.py`.",
         "",
         "## Site Management Servers",
         "",
-        "| SMS | Address | Locations (primary) | Standby for | Endpoints | Endpoints if a neighbour fails "
-        "| Downlink caps (kbit/s) | vCPU | RAM GB | Disk GB |",
-        "|---|---|---|---|---|---|---|---|---|---|",
+        "| SMS | Address | Locations | Standby for | Endpoints | Planned, if a neighbour fails | Capacity | Room | "
+        "Downlink caps (kbit/s) | vCPU | RAM GB | Disk GB |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for s in p.sms:
         ld, hw = p.sms_load[s["name"]], sz["sms_nodes"][s["name"]]
         worst = f"{ld['worst_case_endpoints']}" + (f" ({ld['worst_case_if_failed']} down)" if ld["worst_case_if_failed"] else "")
         lines.append(f"| {s['name']} | {s['address']} | {ld['locations']} | {ld['standby_for']} | {ld['primary_endpoints']} | "
-                     f"{worst} | {ld['downlink_kbps']} | {hw['vcpu']} | {hw['ram_gb']} | {hw['disk_gb']} |")
+                     f"{worst} | {ld['capacity_endpoints']} | {ld['room_endpoints']} | {ld['downlink_kbps']} | "
+                     f"{hw['vcpu']} | {hw['ram_gb']} | {hw['disk_gb']} |")
     ix = sz["indexer_node"]
     lines += [
         "",
@@ -579,14 +677,16 @@ def report_markdown(p: Plan, src: str) -> str:
         "",
         "## Locations",
         "",
-        "| Location | SMS | Standby | Endpoints | Link | EDR cap | Telemetry | Events/s per endpoint | Planned use of cap | Window |",
-        "|---|---|---|---|---|---|---|---|---|---|",
+        "| Location | SMS | Standby | Endpoints | Cap carries up to | Link | EDR cap | Telemetry | Events/s per endpoint "
+        "| Planned use of cap | Window |",
+        "|---|---|---|---|---|---|---|---|---|---|---|",
     ]
 
     def mark(loc, key, value):
         return f"{value}*" if key in loc.derived else f"{value}"
     for loc in sorted(p.locations, key=lambda x: (x.sms, x.name)):
-        lines.append(f"| {loc.name} | {mark(loc, 'sms', loc.sms)} | {mark(loc, 'standby', loc.standby or '-')} | {loc.endpoints} | "
+        lines.append(f"| {loc.name} | {mark(loc, 'sms', loc.sms)} | {mark(loc, 'standby', loc.standby or '-')} | "
+                     f"{mark(loc, 'endpoints', loc.endpoints)} | {loc.max_endpoints} | "
                      f"{loc.link_kbps} | {mark(loc, 'cap_kbps', loc.cap_kbps)} | {mark(loc, 'telemetry', loc.telemetry)} | "
                      f"{mark(loc, 'eps', loc.eps)} | {loc.utilisation:.0%} | {mark(loc, 'window', loc.window)} |")
     if p.warnings:

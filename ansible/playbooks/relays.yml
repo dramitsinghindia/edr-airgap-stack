@@ -2,5 +2,5 @@
 - name: Location relays - TLS tunnel, content cache, shaper
   hosts: relays
   become: true
-  serial: 10
+  serial: "{{ edr_relay_batch | default(10) }}"   # relays per batch; override with -e edr_relay_batch=25 (or a percentage, e.g. '20%')
   roles: [common, edr_repo, relay]

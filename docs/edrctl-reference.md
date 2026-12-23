@@ -68,10 +68,13 @@ Full reference: docs/edrctl-reference.md
 ```text
 usage: edrctl plan check [-h] [--json] deployment
 
-Validate deployment.yml (and its locations CSV), derive what was left out - each location's SMS, standby
-SMS, EDR cap, telemetry level and event rate - and check that it can work: every location fits its cap,
-every SMS can carry its locations plus a failed neighbour's, no duplicate names, addresses or
-overlapping LANs, and 1 or 3+ indexer nodes. Exit code 2 with every problem listed when it cannot work.
+Validate deployment.yml (and its locations CSV), derive what was left out - each location's endpoint
+count, SMS, standby SMS, EDR cap, telemetry level and event rate - and check that it can work with the
+planned growth: every location fits its cap, every SMS can carry its locations plus a failed
+neighbour's, no duplicate names, addresses or overlapping LANs, and 1 or 3+ indexer nodes. Shows the
+room left on every SMS and location, and how many SMS the estate needs if it does not fit.
+No size is built in: SMS, indexers, locations, capacities and the traffic model all come from the file.
+Exit code 2 with every problem listed when the plan cannot work.
 
 examples:
   edrctl plan check deployment/deployment.yml

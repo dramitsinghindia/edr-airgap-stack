@@ -68,7 +68,9 @@ with `agent.labels.edr.region: <smsN>`.
 ## 3. Configuring the deployment
 
 The size and shape of the estate are described in **one file**, `deployment/deployment.yml`, with the
-location register in `deployment/locations.csv`. Everything else that depends on them (the Ansible
+location register in `deployment/locations.csv`. **No size is built in**: the number of SMS, indexer nodes,
+locations and endpoints, and every capacity and traffic figure the planner uses, come from this file, and
+the estate grows by adding rows or SMS and planning again. Everything else that depends on them (the Ansible
 inventory, one policy per location, enrollment certificates, traffic shapers, the sizing report) is
 generated from it. Change the file, check it, render, deploy.
 
@@ -88,7 +90,7 @@ cd ansible && ansible-playbook playbooks/site.yml --ask-vault-pass
 | `global.address` | Global node (Wazuh master, dashboard, content repository) | required |
 | `dr.address` | DR node; leave out for no DR | none |
 | `indexers` | Indexer node addresses (or `{name, address}`): **1** node for small estates, **3 or more** for production. Two is refused (no quorum). With 3+ nodes every alert is kept twice. | required |
-| `sms` | List of `{name, address[, host]}`: **any number of Site Management Servers**, at least one. `host` is the Ansible host name (default `edr-<name>`). | required |
+| `sms` | List of `{name, address[, host][, capacity_endpoints]}`: **any number of Site Management Servers**, at least one. `host` is the Ansible host name (default `edr-<name>`); `capacity_endpoints` overrides the default capacity for that SMS (bigger hardware, bigger number). | required |
 | `retention.alerts_days` | How long alerts are kept in the indexer | 400 |
 | `retention.telemetry_days` | How long raw events are kept on the SMS | 180 |
 | `defaults.cap_percent` | EDR share of each location's WAN link | 25 |
@@ -97,9 +99,13 @@ cd ansible && ansible-playbook playbooks/site.yml --ask-vault-pass
 | `defaults.telemetry` | `auto` (richest of standard/minimal that fits) or `minimal`, `standard`, `full` for every location | auto |
 | `defaults.transfer_window` | When updates may cross location links, e.g. `22:00-06:00`, `22:00-06:00,13:00-14:00` or `always` | 22:00-06:00 |
 | `defaults.notify_seconds` | Agent keep-alive interval used in planning | 60 |
-| `defaults.sms_capacity_endpoints` | Endpoints one SMS may carry, **including** a failed neighbour's | 1000 |
+| `defaults.endpoints_per_location` | Endpoint count assumed for a location that gives none | 10 |
+| `defaults.growth_percent` | Room for growth: every check is made for this many more endpoints than listed, so endpoints can be added without re-planning | 25 |
+| `defaults.sms_capacity_endpoints` | Endpoints one SMS may carry, **including** a failed neighbour's (per SMS: `capacity_endpoints`) | 1000 |
+| `defaults.eps_min` / `eps_max` | Bounds of the derived per-agent event rate | 2 / 100 |
 | `defaults.sync_bwlimit_percent` | Share of the cap that content sync may use inside its window | 75 |
-| `locations` / `locations_csv` | The locations, listed in the file and/or in a CSV register | at least one |
+| `model` | Traffic and sizing figures the planner uses (see 3.2); set them from your own measurements | built-in estimates |
+| `locations` / `locations_csv` | The locations, listed in the file and/or in a CSV register | none yet (warning) |
 
 **Per location** (a row of `locations.csv` or an entry under `locations`):
 
@@ -109,33 +115,60 @@ cd ansible && ansible-playbook playbooks/site.yml --ask-vault-pass
 | `relay` | Relay address that endpoints dial | required |
 | `lan` | Location LAN, e.g. `10.101.1.0/24` (only this network may use the relay) | required |
 | `link_kbps` | WAN link speed in kbit/s | required |
-| `endpoints` | Number of endpoints (planned or actual) | required |
-| `sms` | Serving SMS | the least-loaded SMS |
+| `endpoints` | Number of endpoints (planned or actual) | `defaults.endpoints_per_location` |
+| `sms` | Serving SMS | the SMS with most free capacity |
 | `standby` | Failover SMS | the next SMS in the `sms` list |
 | `cap_kbps` | EDR cap on the link | `cap_percent` of the link, within floor and ceiling |
 | `telemetry` | `minimal`, `standard` or `full` | `defaults.telemetry` |
 | `window` | Transfer window for updates | `defaults.transfer_window` |
-| `eps` | Events per second each agent may send (the rest waits in the agent's buffer) | the endpoint's share of the cap (2-100) |
+| `eps` | Events per second each agent may send (the rest waits in the agent's buffer) | the endpoint's share of the cap, within `eps_min`-`eps_max` |
 
-### 3.2 What the planner checks
+### 3.2 The planning model
+
+How much traffic an endpoint makes and how much hardware a node needs are estimates. They are defaults,
+not limits; replace any of them under `model:` once you have your own figures (from the PoC, or the e2e
+lab's `bandwidth-steady-state.json`):
+
+| Key | Meaning | Default |
+|---|---|---|
+| `events_per_day` | Events per endpoint per day, by level, e.g. `{minimal: 1200, standard: 6500}` | minimal 1500, standard 8000, full 40000 |
+| `bytes_per_event` | WAN bytes per event after compression and encryption | 180 |
+| `keepalive_bytes` | WAN bytes per agent keep-alive | 400 |
+| `inventory_bytes_per_day`, `velociraptor_idle_bytes_per_day` | Background traffic per endpoint | 150000, 120000 |
+| `tunnel_overhead` | TLS/TCP overhead factor of the relay tunnel | 1.08 |
+| `sms_endpoints_per_vcpu`, `sms_endpoints_per_gb_ram` | SMS sizing ratios (load includes a failed neighbour's) | 60, 30 |
+| `indexer_events_per_day_per_vcpu`, `indexer_ram_gb_per_vcpu` | Indexer sizing ratios | 1000000, 2 |
+| `alert_ratio`, `alert_doc_bytes`, `archive_event_bytes` | Alert volume and storage per event | 0.03, 1500, 400 |
+| `disk_margin` | Free-space margin on data disks | 1.3 |
+
+### 3.3 What the planner checks
 
 `edrctl plan check` lists **every** problem at once and exits with code 2 if the plan cannot work:
 
 | Problem reported | What to do |
 |---|---|
-| `N endpoints need at least X kbit/s even at 'minimal' telemetry; the cap is Y` | Raise `cap_kbps` for that location (or `cap_percent`), upgrade the link, or split the location |
-| `'standard' telemetry needs about X kbit/s, cap is Y` | Use `minimal` there, or raise the cap |
-| `SMS smsN: E endpoints if smsM fails exceeds sms_capacity_endpoints` | Add an SMS, move locations, or spread standbys (`standby` column) |
+| `N endpoints (incl. G % growth) need at least X kbit/s even at 'minimal' telemetry; the cap ... carries M` | Raise `cap_kbps` for that location (or `cap_percent`), upgrade the link, split the location, or lower `growth_percent` |
+| `'standard' telemetry for N endpoints needs about X kbit/s, cap is Y` | Use `minimal` there, or raise the cap |
+| `SMS smsN: E endpoints (incl. growth) if smsM fails exceeds its capacity of C` | Move locations, raise that SMS's `capacity_endpoints` (bigger hardware), or add an SMS |
+| `the estate (E endpoints incl. growth) needs at least K SMS of capacity C with failover` | Add SMS until there are K, or raise capacities |
 | `indexers: use 1 node, or 3 or more` | Add a third node or use one |
 | `duplicate address`, `LANs ... overlap`, `not an IP address`, `unknown keys` | Correct the register |
 | `sms 'x' is not defined` | Add the SMS to `sms`, or fix the location's `sms`/`standby` |
 
-Warnings (shown but not fatal): only one SMS (no failover), a relay outside its LAN, a location with no
-endpoints yet, a very small cap.
+Warnings (shown but not fatal): only one SMS (no failover), a relay outside its LAN, no locations yet, a
+very small cap.
 
-### 3.3 Common changes
+The check also shows how much **room** is left: for each SMS, how many more endpoints it can take
+(including failover), and for each location, how many endpoints its cap carries at its telemetry level.
+The same figures are in `docs/deployment-plan.md`.
 
-**Add locations.** Add rows to `locations.csv` (only the five required columns), then check and render.
+### 3.4 Growing and changing the estate
+
+**Add endpoints at existing locations.** Nothing to do while the location's count stays within what its cap
+carries (the `max` column) and the SMS has room; update the `endpoints` column when convenient and
+re-plan, so the next check is accurate.
+
+**Add locations.** Add rows to `locations.csv` (only `name`, `relay`, `lan` and `link_kbps` are required), then check and render.
 New relays are created by `playbooks/relays.yml`; then **re-issue the SMS enrollment certificates**, which
 name the relays each SMS serves:
 
@@ -145,13 +178,17 @@ ansible-playbook playbooks/pki.yml && ansible-playbook playbooks/sms.yml --tags 
 ansible-playbook playbooks/relays.yml --limit relay-loc071
 ```
 
-**Add an SMS** (e.g. a sixth region). Add it to `sms`, move locations to it (set their `sms`) or leave the
+**Add an SMS** (a new region, or when the check says the estate needs more). Add it to `sms`, move locations to it (set their `sms`) or leave the
 planner to balance new locations; check, render, then `playbooks/pki.yml`, `playbooks/sms.yml --limit
 edr-sms6`, and `playbooks/relays.yml` for the locations whose SMS or standby changed (the plan report marks
 both). Endpoints follow their relay; nothing changes on them.
 
-**Run with fewer SMS** (a small estate): list one or two SMS. With one SMS there is no failover; the
-planner warns.
+**Run small**: one indexer and one or two SMS are valid plans. With one SMS there is no failover; the
+planner warns. **Run large**: add SMS and indexer nodes as the check requires; the planner handles
+thousands of locations (a 2,000-location, 40-SMS plan is part of its tests).
+
+**Roll out faster or slower**: relays are configured in batches of 10 and SMS one at a time by default;
+change with `-e edr_relay_batch=25` (or `'20%'`) and `-e edr_sms_batch=2`.
 
 **Change a location's bandwidth.** Set `cap_kbps` (or change `link_kbps` after a link upgrade), check,
 render, `ansible-playbook playbooks/relays.yml --limit relay-<loc>` and `playbooks/sms.yml --tags shaper`.
@@ -162,7 +199,7 @@ Telemetry level and event rate follow automatically unless set explicitly.
 **Single indexer.** `indexers: [10.0.10.11]`: alerts are kept once; rely on the nightly snapshot to the DR
 node for protection.
 
-### 3.4 Files the planner writes
+### 3.5 Files the planner writes
 
 | File | Owner |
 |---|---|
@@ -387,7 +424,7 @@ without editing the plan: `edrctl bandwidth budget --link-kbps 64 --cap-kbps 16 
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| New endpoints at a new location fail to enroll ("Unable to verify server certificate" in the agent's `ossec.log`) | The SMS enrollment certificate does not yet name the new relay | Re-issue enrollment certificates ([3.3](#33-common-changes)) |
+| New endpoints at a new location fail to enroll ("Unable to verify server certificate" in the agent's `ossec.log`) | The SMS enrollment certificate does not yet name the new relay | Re-issue enrollment certificates ([3.4](#34-growing-and-changing-the-estate)) |
 | Endpoint enrolls but stays "never connected" | Relay tunnel down, or the relay cannot reach its SMS on 11514-11515/18000 | On the relay: `systemctl status haproxy`, `journalctl -u haproxy`; firewall between relay and SMS |
 | SMS log: `Agent key already in use` repeating | The endpoint reconnected while its old connection was still open, typically after a congested link | Clears by itself within about a minute; if frequent, the location is over budget: [section 11](#11-bandwidth) |
 | Console shows "Timeout executing API request" for an action, but the action happened | The SMS confirms delivery to the endpoint over the slow location link | The API allows 60 s (`configs/wazuh/api/api.yaml`, applied by the Wazuh role); if it still times out, the location link is congested ([11](#11-bandwidth)) |
@@ -396,7 +433,7 @@ without editing the plan: `edrctl bandwidth budget --link-kbps 64 --cap-kbps 16 
 | `edrctl sync` prints `skipped: outside transfer window` | Normal outside the window | Wait, or run with `--force` |
 | `edrctl sync` exits 2 with `hash mismatch` / `BAD signature` | The upstream copy is damaged or was tampered with; it was rejected and moved to `rejected/` | Check the upstream tier; the previous bundle stays published. Investigate the audit log. |
 | `edrctl repo import` rejected a bundle | Wrong signing key, damaged media, or a delta whose base bundle is missing | `edrctl audit export` shows the reason; import the full archive |
-| `edrctl plan check` refuses the plan | See [3.2](#32-what-the-planner-checks) | |
+| `edrctl plan check` refuses the plan | See [3.3](#33-what-the-planner-checks) | |
 | CI fails "Deployment plan ... match it" | A generated file was edited by hand, or render was not re-run | Run `edrctl plan render` and commit the result |
 | Dashboard shows no data from an SMS | Filebeat on the SMS cannot reach the indexer | On the SMS: `filebeat test output`; certificates in `/etc/filebeat/certs` |
 | Hunt results do not appear as alerts | Forwarder on the SMS stopped | `systemctl status velociraptor-forwarder`; `/var/log/edr/velociraptor-events.json` growing |
