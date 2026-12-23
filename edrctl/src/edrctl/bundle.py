@@ -269,6 +269,8 @@ def unpack(archive: Path, dest_parent: Path, keyring: Path, base_dir: Path | Non
         final = dest_parent / m["bundle_id"]
         if final.exists():
             raise EdrError(f"bundle {m['bundle_id']} already imported")
+        # mkdtemp creates 0700; published content must be readable by the web server (nginx on relays)
+        tmp.chmod(0o755)
         tmp.rename(final)
         return final, m
     except Exception:

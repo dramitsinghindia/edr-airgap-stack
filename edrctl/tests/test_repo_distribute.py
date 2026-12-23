@@ -95,6 +95,10 @@ def test_three_tier_sync_site_by_site(tmp_path, keys, src_files):
     b = relay.root / "bundles/edr-2/payload/clamav/main.cvd"
     assert os.stat(a).st_ino == os.stat(b).st_ino
     assert audit.verify(relay.audit_log) >= 4
+    # nginx on the relay runs as another user: every published bundle directory must be world-readable
+    for r in (g, sms1, relay):
+        for d in (r.root / "bundles").iterdir():
+            assert d.stat().st_mode & 0o005 == 0o005, f"{d} mode {oct(d.stat().st_mode)}"
 
 
 @needs_rsync

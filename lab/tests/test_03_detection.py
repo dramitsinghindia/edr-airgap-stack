@@ -1,15 +1,22 @@
 """Detection pipeline end to end, and custom rules through the Wazuh logtest API."""
 import json
+import time
 import uuid
 
 import pytest
-from lab import Api, indexer_search, sh, wait, wait_alert
+from lab import Api, alerts, indexer_search, run, sh, wait, wait_alert
 
 
 def test_selftest_event_reaches_sms_and_global_index():
     marker = uuid.uuid4().hex
-    sh("agent1", f"echo \"$(date '+%b %d %H:%M:%S') agent1 edr: edr-selftest: marker={marker}\" >> /var/log/edr-selftest.log")
-    a = wait_alert("sms1", marker, "100001", timeout=300)
+
+    def write_and_find():
+        # The agent restarts once when its group configuration arrives, and logcollector resumes at
+        # the end of the file, so a line written during that restart is never read: write it again.
+        sh("agent1", f"echo \"$(date '+%b %d %H:%M:%S') agent1 edr: edr-selftest: marker={marker}\" >> /var/log/edr-selftest.log")
+        time.sleep(10)
+        return next((a for a in alerts("sms1", marker) if a.get("rule", {}).get("id") == "100001"), None)
+    a = wait(write_and_find, 300, 5, what=f"alert 100001 for marker {marker} on sms1")
     assert a["agent"]["name"] == "agent1"
     labels = a["agent"].get("labels", {})
     assert labels.get("edr", {}).get("group") == "loc01-lowbw" or "loc01-lowbw" in json.dumps(labels), labels
@@ -51,32 +58,39 @@ def test_custom_rules_logtest(event, fmt, location, rule):
         assert out["rule"].get("mitre") or rule in ("100001", "100801", "100901"), out["rule"]
 
 
-def _evt(provider, event_id, level, channel, data):
+def _evt(marker, provider, event_id, level, channel, data):
     """An event as the Windows agent sends it: the rendered XML inside a JSON envelope."""
-    from xml.sax.saxutils import escape, quoteattr
-    fields = "".join(f"<Data Name={quoteattr(k)}>{escape(v)}</Data>" for k, v in data.items())
+    from xml.sax.saxutils import escape
+    fields = "".join(f"<Data Name='{k}'>{escape(v)}</Data>" for k, v in data.items())
     xml = ("<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System>"
-           f"<Provider Name={quoteattr(provider)}/><EventID>{event_id}</EventID><Version>0</Version><Level>{level}</Level>"
+           f"<Provider Name='{provider}'/><EventID>{event_id}</EventID><Version>0</Version><Level>{level}</Level>"
            "<Task>0</Task><Opcode>0</Opcode><Keywords>0x8000000000000000</Keywords>"
            "<TimeCreated SystemTime='2026-12-23T10:00:00.000000000Z'/><EventRecordID>1</EventRecordID>"
-           f"<Channel>{escape(channel)}</Channel><Computer>pc1.edr.lab</Computer></System>"
+           f"<Channel>{escape(channel)}</Channel><Computer>{marker}</Computer></System>"
            f"<EventData>{fields}</EventData></Event>")
-    return {"Message": "lab test event", "Event": xml}
+    return {"Message": f"lab test event {marker}", "Event": xml}
 
 
 DEFENDER = ("Microsoft-Windows-Windows Defender", "Microsoft-Windows-Windows Defender/Operational")
 WINDOWS_CASES = [
-    (_evt(DEFENDER[0], 1116, 3, DEFENDER[1], {"Threat Name": "Ransom:Win32/Test", "Category Name": "Ransomware",
-                                               "Severity Name": "Severe", "Path": "file:_C:\\x.exe"}), "100101"),
-    (_evt(DEFENDER[0], 5001, 4, DEFENDER[1], {}), "100102"),
-    (_evt("Service Control Manager", 7045, 4, "System",
-          {"ServiceName": "PSEXESVC", "ImagePath": "C:\\Windows\\PSEXESVC.exe"}), "100401"),
+    ((DEFENDER[0], 1116, 3, DEFENDER[1], {"Threat Name": "Ransom:Win32/Test", "Category Name": "Ransomware",
+                                           "Severity Name": "Severe", "Path": "file:_C:\\x.exe"}), "100101"),
+    ((DEFENDER[0], 5001, 4, DEFENDER[1], {}), "100102"),
+    (("Service Control Manager", 7045, 4, "System",
+      {"Service Name": "PSEXESVC", "Image Path": "C:\\Windows\\PSEXESVC.exe"}), "100401"),
 ]
 
+# wazuh-logtest only runs the plain-log decoders, so Windows events are injected into analysisd's
+# queue as eventchannel messages ('f'), exactly as remoted hands them over for a Windows agent.
+_INJECT = ("import socket,sys;s=socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM);"
+           "s.connect('/var/ossec/queue/sockets/queue');s.send(sys.stdin.buffer.read())")
 
-@pytest.mark.parametrize("event,rule", WINDOWS_CASES, ids=[c[1] for c in WINDOWS_CASES])
-def test_windows_rules_logtest(event, rule):
-    res = Api().call("PUT", "/logtest", body={"event": json.dumps(event), "log_format": "eventchannel",
-                                               "location": "EventChannel"})
-    out = res["data"]["output"]
-    assert out.get("rule", {}).get("id") == rule, json.dumps(out)[:800]
+
+@pytest.mark.parametrize("args,rule", WINDOWS_CASES, ids=[c[1] for c in WINDOWS_CASES])
+def test_windows_rules(args, rule):
+    marker = f"pc-{uuid.uuid4().hex[:12]}"
+    msg = "f:EventChannel:" + json.dumps(_evt(marker, *args), separators=(",", ":"))
+    run("sms1", ["/var/ossec/framework/python/bin/python3", "-c", _INJECT], stdin=msg)
+    a = wait_alert("sms1", marker, timeout=120)
+    assert a["rule"]["id"] == rule, json.dumps(a)[:1500]
+    assert a["data"]["win"]["system"]["computer"] == marker

@@ -21,14 +21,15 @@ def test_api_reachable_and_cluster_healthy():
 
 
 def test_tunnel_rejects_client_without_certificate():
-    # TLS handshake without a client cert must fail; with the relay cert it must succeed.
-    no_cert = sh("relay1", "echo | openssl s_client -connect 10.20.0.21:11514 -CAfile /lab/pki/root-ca.pem "
-                           "-verify_return_error -brief 2>&1; echo rc=$?", check=False).stdout
-    with_cert = sh("relay1", "echo | timeout 10 openssl s_client -connect 10.20.0.21:11514 -CAfile /lab/pki/root-ca.pem "
+    # Under TLS 1.3 the server checks the client certificate after the handshake, so the client
+    # must send data and wait for the server's answer: alert 116 "certificate required".
+    no_cert = sh("relay1", "(printf x; sleep 3) | timeout 10 openssl s_client -connect 10.20.0.21:11514 "
+                           "-CAfile /lab/pki/root-ca.pem -verify_return_error -brief 2>&1; echo rc=$?", check=False).stdout
+    with_cert = sh("relay1", "(sleep 3) | timeout 10 openssl s_client -connect 10.20.0.21:11514 -CAfile /lab/pki/root-ca.pem "
                              "-cert /lab/pki/relay-loc01.pem -key /lab/pki/relay-loc01-key.pem -verify_return_error "
                              "-brief 2>&1", check=False).stdout
-    assert "Protocol version: TLSv1.3" in with_cert or "TLSv1.3" in with_cert, with_cert
-    assert ("alert" in no_cert.lower() or "error" in no_cert.lower()), no_cert
+    assert "TLSv1.3" in with_cert and "alert" not in with_cert.lower(), with_cert
+    assert "certificate required" in no_cert.lower() or "alert number 116" in no_cert.lower(), no_cert
 
 
 def test_tunnel_refuses_weak_tls():

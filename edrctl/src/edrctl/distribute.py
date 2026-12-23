@@ -126,6 +126,7 @@ def sync(repo: Repo, upstream: str, channel: str = "prod", site: str | None = No
         partial = incoming / ".rsync-partial"
         if partial.exists():
             shutil.rmtree(partial)
+        incoming.chmod(0o755)  # served by nginx; never inherit a restrictive mode from upstream
         incoming.rename(dest)
         repo.adopt(wanted)
     repo.set_channel(local_channel, wanted, site=local_site)
