@@ -29,6 +29,39 @@ python3 "$LAB/render.py"
 log "building images"
 $DC --profile agents build
 
+collect() {
+log "collecting logs to $ART"
+$DC --profile agents ps -a > "$ART/compose-ps.txt" 2>&1 || true
+$DC --profile agents logs --no-color > "$ART/compose.log" 2>&1 || true
+for s in master sms1 sms2; do
+  $DC exec -T "$s" cat /var/ossec/logs/ossec.log > "$ART/$s-ossec.log" 2>/dev/null || true
+  $DC exec -T "$s" cat /var/ossec/logs/alerts/alerts.json > "$ART/$s-alerts.json" 2>/dev/null || true
+done
+for a in agent1 agent2; do
+  $DC exec -T "$a" cat /var/ossec/logs/ossec.log > "$ART/$a-ossec.log" 2>/dev/null || true
+  $DC exec -T "$a" cat /var/ossec/logs/active-responses.log > "$ART/$a-ar.log" 2>/dev/null || true
+  $DC exec -T "$a" cat /var/log/velociraptor-client.log > "$ART/$a-velociraptor.log" 2>/dev/null || true
+done
+$DC exec -T velo1 sh -c 'cat /data/frontend.log /data/forwarder.log' > "$ART/velo1.log" 2>/dev/null || true
+cp "$STATE"/bandwidth-*.json "$ART/" 2>/dev/null || true
+}
+
+finish() {
+  rc=$?
+  trap - EXIT
+  collect
+  if [ "$rc" -ne 0 ]; then
+    log "failed (rc=$rc): last indexer, master and sms1 log lines"
+    for s in indexer master sms1; do echo "--- $s"; $DC logs --no-color --tail 60 "$s" 2>&1 || true; done
+  fi
+  if [ "${KEEP:-0}" != "1" ]; then
+    log "tearing down"
+    $DC --profile agents down -v --remove-orphans
+  fi
+  exit "$rc"
+}
+
+trap finish EXIT
 log "starting infrastructure"
 $DC up -d
 
@@ -48,26 +81,5 @@ python3 "$LAB/tests/lab.py" create-group loc01-lowbw "$STATE/shared/loc01-lowbw/
 log "starting endpoints"
 $DC --profile agents up -d agent1 agent2
 
-rc=0
 log "running end-to-end tests"
-python3 -m pytest "$LAB/tests" -v --junitxml="$ART/e2e-junit.xml" -o cache_dir="$STATE/.pytest" || rc=$?
-
-log "collecting logs to $ART"
-$DC --profile agents logs --no-color > "$ART/compose.log" 2>&1 || true
-for s in master sms1 sms2; do
-  $DC exec -T "$s" cat /var/ossec/logs/ossec.log > "$ART/$s-ossec.log" 2>/dev/null || true
-  $DC exec -T "$s" cat /var/ossec/logs/alerts/alerts.json > "$ART/$s-alerts.json" 2>/dev/null || true
-done
-for a in agent1 agent2; do
-  $DC exec -T "$a" cat /var/ossec/logs/ossec.log > "$ART/$a-ossec.log" 2>/dev/null || true
-  $DC exec -T "$a" cat /var/ossec/logs/active-responses.log > "$ART/$a-ar.log" 2>/dev/null || true
-  $DC exec -T "$a" cat /var/log/velociraptor-client.log > "$ART/$a-velociraptor.log" 2>/dev/null || true
-done
-$DC exec -T velo1 sh -c 'cat /data/frontend.log /data/forwarder.log' > "$ART/velo1.log" 2>/dev/null || true
-cp "$STATE"/bandwidth-*.json "$ART/" 2>/dev/null || true
-
-if [ "${KEEP:-0}" != "1" ]; then
-  log "tearing down"
-  $DC --profile agents down -v --remove-orphans
-fi
-exit $rc
+python3 -m pytest "$LAB/tests" -v --junitxml="$ART/e2e-junit.xml" -o cache_dir="$STATE/.pytest"

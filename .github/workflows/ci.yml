@@ -110,6 +110,16 @@ jobs:
         shell: pwsh
         run: ./agents/windows/Install-EDRAgent.ps1 -Relay 10.30.0.10 -Group ci -EnrollmentPassword x -SourcePath $env:TEMP -WhatIf
 
+  staging-sources:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Every vendor download URL in staging/sources.yml resolves
+        run: pip install pyyaml && python3 staging/check_sources.py
+
   e2e:
     needs: [unit]
     runs-on: ubuntu-latest

@@ -68,7 +68,7 @@ def _rsync(src: str, dst: str, *, bwlimit_kbps=None, link_dest=None, rsh=None, t
     # --checksum: never trust size+mtime alone; two manifests built in the same second can collide,
     # and --link-dest would then hard-link the wrong file. Costs CPU, not bandwidth.
     cmd = ["rsync", "-a", "--checksum", "--delete", "--partial", "--partial-dir=.rsync-partial", "--delay-updates",
-           "--compress", f"--timeout={timeout}", "--no-owner", "--no-group", "--safe-links", *extra]
+           "--compress", "--fuzzy", "--fuzzy", f"--timeout={timeout}", "--no-owner", "--no-group", "--safe-links", *extra]
     lim = kbps_to_rsync(bwlimit_kbps)
     if lim:
         cmd.append(f"--bwlimit={lim}")

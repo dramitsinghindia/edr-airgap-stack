@@ -1,0 +1,19 @@
+name: global
+description: Organisation-wide baseline. Locked keys cannot be overridden by regions or groups.
+settings:
+  telemetry.level: standard
+  agent.eps: 100
+  agent.queue_size: 50000
+  fim.realtime:
+    - "C:\\Windows\\System32\\drivers\\etc"
+    - "C:\\Windows\\System32\\Tasks"
+    - "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Startup"
+    - /etc
+    - /usr/bin
+    - /usr/sbin
+  fim.scheduled: ["C:\\Windows\\System32", /boot]
+  fim.frequency_seconds: 43200
+  inventory.interval: 12h
+  sca.interval: 24h
+  labels: {org: purchaser}
+locked: [fim.realtime, sca.interval]

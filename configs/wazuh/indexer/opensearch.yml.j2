@@ -21,12 +21,12 @@ path.logs: /var/log/wazuh-indexer
 # Snapshot repository for DR replication and backups (spec 2.9, 8.12)
 path.repo: ["{{ indexer_snapshot_path }}"]
 {% endif %}
-plugins.security.ssl.http.pemcert_filepath: ${OPENSEARCH_PATH_CONF}/certs/node.pem
-plugins.security.ssl.http.pemkey_filepath: ${OPENSEARCH_PATH_CONF}/certs/node-key.pem
-plugins.security.ssl.http.pemtrustedcas_filepath: ${OPENSEARCH_PATH_CONF}/certs/root-ca.pem
-plugins.security.ssl.transport.pemcert_filepath: ${OPENSEARCH_PATH_CONF}/certs/node.pem
-plugins.security.ssl.transport.pemkey_filepath: ${OPENSEARCH_PATH_CONF}/certs/node-key.pem
-plugins.security.ssl.transport.pemtrustedcas_filepath: ${OPENSEARCH_PATH_CONF}/certs/root-ca.pem
+plugins.security.ssl.http.pemcert_filepath: {{ indexer_conf_dir | default('/etc/wazuh-indexer') }}/certs/node.pem
+plugins.security.ssl.http.pemkey_filepath: {{ indexer_conf_dir | default('/etc/wazuh-indexer') }}/certs/node-key.pem
+plugins.security.ssl.http.pemtrustedcas_filepath: {{ indexer_conf_dir | default('/etc/wazuh-indexer') }}/certs/root-ca.pem
+plugins.security.ssl.transport.pemcert_filepath: {{ indexer_conf_dir | default('/etc/wazuh-indexer') }}/certs/node.pem
+plugins.security.ssl.transport.pemkey_filepath: {{ indexer_conf_dir | default('/etc/wazuh-indexer') }}/certs/node-key.pem
+plugins.security.ssl.transport.pemtrustedcas_filepath: {{ indexer_conf_dir | default('/etc/wazuh-indexer') }}/certs/root-ca.pem
 plugins.security.ssl.http.enabled: true
 plugins.security.ssl.transport.enforce_hostname_verification: false
 plugins.security.ssl.transport.resolve_hostname: false
@@ -51,5 +51,5 @@ plugins.security.restapi.roles_enabled:
   - "security_rest_api_access"
 plugins.security.allow_default_init_securityindex: true
 plugins.security.audit.type: internal_opensearch
-cluster.routing.allocation.disk.threshold_enabled: true
+cluster.routing.allocation.disk.threshold_enabled: {{ indexer_disk_threshold | default(true) | lower }}
 compatibility.override_main_response_version: true

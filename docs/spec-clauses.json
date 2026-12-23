@@ -1,0 +1,764 @@
+[
+[
+"2.1",
+"The solution shall have a hierarchical architecture: one Global Console and 5 regional Site Management Servers (SMS). Each location shall be assigned to one SMS.",
+"",
+""
+],
+[
+"2.2",
+"Each SMS shall handle policy distribution, agent and content updates, telemetry collection and storage, alerting and response actions for its locations, with no dependency on its link to the Global Console.",
+"",
+""
+],
+[
+"2.3",
+"Each location shall have an update relay (cache) so that each update crosses the location's WAN link once; other endpoints at the location fetch it over the LAN. The relay role shall run on an existing endpoint, with no extra hardware or licence. Peer-to-peer sharing between endpoints at a location is an acceptable alternative.",
+"",
+""
+],
+[
+"2.4",
+"If a location's relay fails, another endpoint at that location shall take over the relay role automatically or by admin choice. Fallback to fetching directly from the SMS shall stay within the location's bandwidth cap.",
+"",
+""
+],
+[
+"2.5",
+"Initial agent installation and the first full content bundle shall be deployable from the location relay or local media, so that a full package is not pulled over the WAN by every endpoint.",
+"",
+""
+],
+[
+"2.6",
+"The Global Console shall give a single view across all SMS and locations (inventory, policies, alerts, incidents, reports), with on-demand drill-down and no bulk replication of raw telemetry.",
+"",
+""
+],
+[
+"2.7",
+"Policies defined at the Global Console shall be inherited by every SMS and location group. Authorised regional administrators may override them where the global administrator permits.",
+"",
+""
+],
+[
+"2.8",
+"When a location's link or an SMS link is down, agents shall keep full protection, detection and local response. Events shall be stored and forwarded automatically on reconnection, for at least 7 days of disconnection without data loss.",
+"",
+""
+],
+[
+"2.9",
+"The Global Console shall support high availability and a DR replica at a second location. Bidder shall state RPO and RTO; the purchaser's target is RPO 24 hours and RTO 4 hours.",
+"",
+""
+],
+[
+"2.10",
+"If an SMS fails, its agents shall keep protecting offline, and its locations shall be reassignable to another SMS from the console.",
+"",
+""
+],
+[
+"2.11",
+"Each SMS shall be sized for at least 500 endpoints, so one SMS can absorb another's locations during failover. The deployment shall scale to 1,500 endpoints and 100 locations without architecture change or additional licences for relays.",
+"",
+""
+],
+[
+"2.12",
+"All components shall synchronise time from an internal NTP source and record logs with timezone-aware timestamps.",
+"",
+""
+],
+[
+"2.13",
+"Management servers shall run on physical servers or on VMware, Hyper-V or KVM virtual machines. The OEM shall publish sizing for each tier.",
+"",
+""
+],
+[
+"2.14",
+"The solution shall work at a location with a 64 kbps link shared with other traffic. All EDR traffic at a location shall be cappable to an administrator-set rate (for example 16 kbps) without loss of protection.",
+"",
+""
+],
+[
+"2.15",
+"Bidder shall declare, per endpoint and per direction, the average daily WAN traffic in steady state (heartbeat, policy, telemetry, alerts) and the size of a typical daily content update. These figures will be measured in the PoC.",
+"",
+""
+],
+[
+"2.16",
+"Bandwidth caps and transfer windows shall be configurable per location, location group and SMS link. Bulk transfers (content updates, agent upgrades, telemetry backlog, file collection) shall be schedulable, for example outside working hours.",
+"",
+""
+],
+[
+"2.17",
+"WAN traffic shall be prioritised in this order: alerts and response commands, then policy changes, then telemetry, then content updates, agent upgrades and other bulk transfers.",
+"",
+""
+],
+[
+"2.18",
+"Content updates and agent upgrades shall be sent as differential (delta) packages. Full bundles shall be sent only to new or long-offline agents.",
+"",
+""
+],
+[
+"2.19",
+"Telemetry shall be filtered, aggregated and de-duplicated on the agent before upload. Telemetry level shall be configurable per group (for example reduced at 64 kbps locations), without disabling on-agent detection or prevention.",
+"",
+""
+],
+[
+"2.20",
+"Detection shall run on the agent, so that alerts do not wait for telemetry upload. Threat-hunting queries and IOC sweeps shall run on the agent or SMS and return only results, not raw data.",
+"",
+""
+],
+[
+"2.21",
+"Heartbeat and check-in intervals shall be configurable. Bidder shall state default interval and payload size.",
+"",
+""
+],
+[
+"2.22",
+"All WAN transfers shall resume after a link drop without restarting from zero, and be integrity-checked on completion.",
+"",
+""
+],
+[
+"2.23",
+"Response actions (isolate, kill process, quarantine, block hash) shall work over a 64 kbps link. Large transfers, such as file or forensic collection and remote shell, shall be throttled and resumable.",
+"",
+""
+],
+[
+"2.24",
+"The console shall show WAN usage per location and SMS link, update backlog per location, and alert when caps or backlogs exceed set thresholds.",
+"",
+""
+],
+[
+"2.25",
+"All WAN traffic (agent to relay, relay to SMS, agent to SMS, SMS to Global Console) shall be compressed. Bidder shall state the compression method and typical ratio for telemetry and for updates.",
+"",
+""
+],
+[
+"2.26",
+"All WAN traffic shall be encrypted with TLS 1.2 or TLS 1.3 using AES-256-GCM or equivalent ciphers, with weak protocols and ciphers disabled and no fallback to plaintext.",
+"",
+""
+],
+[
+"2.27",
+"Agents, relays and servers shall authenticate each other with certificates (mutual TLS). Certificates from the purchaser's internal PKI shall be supported, and certificate expiry shall be alerted in advance.",
+"",
+""
+],
+[
+"2.28",
+"Update bundles shall stay OEM-signed end to end. Each relay and agent shall verify the signature before applying an update.",
+"",
+""
+],
+[
+"2.29",
+"Cryptographic modules validated to FIPS 140-2 or 140-3 are preferred. Bidder shall state validation status.",
+"",
+""
+],
+[
+"3.1",
+"All features in this specification shall work in a fully air-gapped network with no loss of function. Any feature that needs internet or cloud access shall be declared as a deviation.",
+"",
+""
+],
+[
+"3.2",
+"All prevention and detection engines (signatures, machine learning, behaviour, exploit and ransomware protection) shall run locally on the agent and SMS, with no cloud lookup.",
+"",
+""
+],
+[
+"3.3",
+"The OEM shall provide offline update bundles from an internet-connected download portal or tool. Bundles shall cover signatures, ML models, behaviour and exploit rules, virtual-patch rules, threat-intelligence and IOC feeds, application reputation data and agent versions.",
+"",
+""
+],
+[
+"3.4",
+"Every bundle shall be digitally signed by the OEM. The import process shall verify signature and integrity (SHA-256 or stronger) and shall reject and log any unsigned or altered bundle.",
+"",
+""
+],
+[
+"3.5",
+"Import shall be possible through removable media or a one-way data diode. The download tool shall run on a standalone staging machine outside the air-gapped network.",
+"",
+""
+],
+[
+"3.6",
+"The solution shall support differential (delta) bundles. Bidder shall state the typical size of a full bundle and of a daily delta, which must be practical to deliver over a 64 kbps link (see 2B).",
+"",
+""
+],
+[
+"3.7",
+"The OEM shall publish offline bundles at least daily for signatures and rules. Bidder shall state the release frequency of ML model and engine updates.",
+"",
+""
+],
+[
+"3.8",
+"Imported content shall go to a central repository, then to a test group, then to production site by site. Administrators shall be able to roll back to the previous content version.",
+"",
+""
+],
+[
+"3.9",
+"Agent upgrades and downgrades shall be possible from the console, immediately or on a schedule, within maintenance windows. Bidder shall state any case that needs a reboot.",
+"",
+""
+],
+[
+"3.10",
+"The console shall show the agent and content version, and last update time, of every endpoint, and list out-of-date endpoints per site.",
+"",
+""
+],
+[
+"3.11",
+"Licence activation shall work offline (licence file or key) with no phone-home. Protection shall continue for at least 30 days after licence expiry.",
+"",
+""
+],
+[
+"3.12",
+"No component shall attempt outbound connections to the internet. Any telemetry, cloud lookup or file submission to the OEM shall be disabled by default and verifiable as disabled. No file shall leave the network for analysis.",
+"",
+""
+],
+[
+"3.13",
+"The solution shall accept offline import of third-party threat-intelligence and IOC feeds (for example CERT-In advisories) in STIX 2.x, OpenIOC and CSV formats.",
+"",
+""
+],
+[
+"3.14",
+"Any sandbox or detonation capability offered shall be on-premise.",
+"",
+""
+],
+[
+"3.15",
+"The OEM shall provide a documented procedure for offline download, transfer, verification and import, and for agent upgrades in an air-gapped network.",
+"",
+""
+],
+[
+"4.1",
+"A single agent shall provide anti-malware (NGAV), behaviour and ML detection, exploit and ransomware protection, EDR and threat hunting, application control, host firewall, device control and DLP. Modules shall be enabled or disabled by policy without reinstalling or updating the agent.",
+"",
+""
+],
+[
+"4.2",
+"Supported operating systems: Windows 10 and 11; Windows Server 2016, 2019, 2022 and 2025; Red Hat Enterprise Linux, Ubuntu and SUSE (current supported versions); macOS (current and two previous). Bidder shall state support for any older OS listed by the purchaser, such as Windows Server 2012 or 2012 R2.",
+"",
+""
+],
+[
+"4.3",
+"The agent shall support virtual servers and VDI (VMware, Hyper-V, KVM), with scan optimisation for non-persistent desktops.",
+"",
+""
+],
+[
+"4.4",
+"Bidder shall declare idle and peak CPU, memory and disk use of the agent. These figures will be checked in the PoC.",
+"",
+""
+],
+[
+"4.5",
+"Anti-tamper protection shall stop any user, including local administrators, from stopping, uninstalling or modifying the agent's processes, services, files and registry keys.",
+"",
+""
+],
+[
+"4.6",
+"Uninstalling or disabling the agent shall need a password or token unique per device or group, issued only from the console. Temporary disabling for troubleshooting shall also be possible from the console.",
+"",
+""
+],
+[
+"4.7",
+"Installation methods: MSI/EXE, silent command line, Active Directory GPO, enterprise software-distribution tools (such as SCCM), remote push from the console, inclusion in a golden image, and RPM/DEB packages for Linux.",
+"",
+""
+],
+[
+"4.8",
+"The solution shall discover endpoints on the network that have no agent installed (through AD synchronisation or network discovery) and report them.",
+"",
+""
+],
+[
+"4.9",
+"Installation and upgrade shall not need a reboot. Bidder shall state any exception.",
+"",
+""
+],
+[
+"4.10",
+"The agent shall connect to its relay and SMS over a mutually authenticated, compressed and encrypted channel as set out in 2C, and shall support an internal proxy. Both IPv4 and IPv6 shall be supported.",
+"",
+""
+],
+[
+"4.11",
+"When cut off from its SMS, the agent shall keep full protection and buffer events locally, uploading them on reconnection. Bidder shall state buffer size or duration.",
+"",
+""
+],
+[
+"4.12",
+"Agents not seen for a configurable period shall be flagged and optionally decommissioned automatically.",
+"",
+""
+],
+[
+"4.13",
+"Scans: real-time on read, write and execute (including network shares); on-demand from the console or the endpoint; and scheduled. Each scan type shall have its own policy.",
+"",
+""
+],
+[
+"4.14",
+"Exclusions shall be configurable by path, file extension, hash, certificate or signer, and process. CPU use during scheduled and on-demand scans shall be throttlable.",
+"",
+""
+],
+[
+"5.1",
+"Protection against viruses, worms, trojans, rootkits and bootkits, spyware, adware, potentially unwanted applications, hacking tools, and macro and polymorphic malware.",
+"",
+""
+],
+[
+"5.2",
+"Pre-execution machine-learning analysis that detects malicious files without signatures, working offline.",
+"",
+""
+],
+[
+"5.3",
+"Runtime behaviour detection of fileless and script-based attacks (PowerShell, WMI, VBScript, JavaScript, Office macros), misuse of legitimate system tools, process injection and credential theft such as LSASS memory access.",
+"",
+""
+],
+[
+"5.4",
+"Ransomware protection: behaviour-based detection, automatic stop of the encrypting process, protection of shadow copies, and automatic restore of affected files.",
+"",
+""
+],
+[
+"5.5",
+"Exploit protection for the OS, browsers, Office and other applications against known and zero-day exploits, including memory attacks such as heap spray, ROP and stack pivot.",
+"",
+""
+],
+[
+"5.6",
+"Vulnerability protection (virtual patching) with host IPS rules mapped to CVE IDs, deep packet inspection of application-layer traffic, and automatic recommendation of rules based on software installed on each endpoint.",
+"",
+""
+],
+[
+"5.7",
+"Detection and blocking of command-and-control traffic and of access to malicious IPs, domains and URLs, using offline reputation and IOC lists.",
+"",
+""
+],
+[
+"5.8",
+"Scanning inside compressed archives (ZIP, RAR, 7z and others), to a configurable nesting depth, and of packed executables.",
+"",
+""
+],
+[
+"5.9",
+"Automatic scan of removable media when connected.",
+"",
+""
+],
+[
+"5.10",
+"Remediation shall remove the malicious file and the registry entries, services, scheduled tasks and other persistence it created, automatically or from the console.",
+"",
+""
+],
+[
+"5.11",
+"Quarantine shall be encrypted on the endpoint, with restore from the console or API and a configurable retention period.",
+"",
+""
+],
+[
+"5.12",
+"Detection of lateral movement and brute-force activity, including abuse of SMB, RDP, PsExec and WMI.",
+"",
+""
+],
+[
+"5.13",
+"Outbreak prevention: on demand, restrict access to shared folders, block selected ports, and deny write access to chosen files and folders.",
+"",
+""
+],
+[
+"5.14",
+"Administrators shall be able to mark detections as false positives and suppress them by hash, path, certificate or rule, per group or globally.",
+"",
+""
+],
+[
+"6.1",
+"Application control shall allow or block applications by hash, path, publisher certificate, file type, regular expression and reputation score, with reputation drawn from an offline database.",
+"",
+""
+],
+[
+"6.2",
+"A lockdown (allow-list only) mode shall be available for servers and fixed-function machines. Trusted updaters and trusted sources of change shall be able to patch allowed applications without manual rules.",
+"",
+""
+],
+[
+"6.3",
+"The solution shall keep an inventory of installed applications per endpoint, grouped by category.",
+"",
+""
+],
+[
+"6.4",
+"Host firewall: stateful rules by IP address, port, protocol, application and direction, applied per group or policy, with logging of allowed and blocked connections.",
+"",
+""
+],
+[
+"6.5",
+"Device control shall cover USB storage, CD/DVD, Bluetooth, Wi-Fi adapters, mobile devices (MTP/PTP), printers, serial ports and network adapters, with Allow, Block, Read-only and Monitor actions.",
+"",
+""
+],
+[
+"6.6",
+"Authorised devices shall be allowed by vendor ID, product ID or serial number, per user, group or endpoint.",
+"",
+""
+],
+[
+"6.7",
+"Administrators shall be able to grant temporary, time-limited device access, including an offline approval code for endpoints that cannot reach the SMS.",
+"",
+""
+],
+[
+"6.8",
+"Device usage shall be logged, including the name and hash of every file copied to or from removable media.",
+"",
+""
+],
+[
+"6.9",
+"Removable media shall support enforced encryption, or allow-listing of only purchaser-encrypted media. Bidder shall state which.",
+"",
+""
+],
+[
+"6.10",
+"DLP shall run in the same agent, with no extra agent or third-party product.",
+"",
+""
+],
+[
+"6.11",
+"DLP content detection shall use keywords, regular expressions, dictionaries, file type and file attributes. It shall include templates for PCI-DSS and for Indian identifiers such as Aadhaar and PAN, and allow custom templates.",
+"",
+""
+],
+[
+"6.12",
+"DLP shall cover removable media, CD/DVD, printing, network shares, email clients, browser uploads, clipboard and file transfer protocols (FTP, HTTP/HTTPS, SMTP).",
+"",
+""
+],
+[
+"6.13",
+"DLP actions shall include Block, Allow with user justification, Notify user and Log, with incidents reported to the console.",
+"",
+""
+],
+[
+"7.1",
+"The agent shall continuously record process, file, registry, network connection, DNS, user logon, script and module-load events.",
+"",
+""
+],
+[
+"7.2",
+"Telemetry shall be kept on the SMS for at least 90 days searchable online, and at least 180 days in total including archive. Bidder shall size storage for this at 1,500 endpoints.",
+"",
+""
+],
+[
+"7.3",
+"Every detection shall be mapped to MITRE ATT&CK tactics and techniques.",
+"",
+""
+],
+[
+"7.4",
+"Related alerts shall be correlated automatically into one incident, showing the process tree, root cause, attack timeline and every affected endpoint across all sites.",
+"",
+""
+],
+[
+"7.5",
+"Root-cause views shall show the reputation of each file involved, from the offline threat-intelligence database.",
+"",
+""
+],
+[
+"7.6",
+"Threat hunting shall offer a query language over all telemetry, with saved and scheduled queries. Search fields shall include hash, file name, path, IP address, domain, URL, user, hostname, registry key and value, process command line and parent process.",
+"",
+""
+],
+[
+"7.7",
+"IOC sweeps shall accept STIX 2.x, OpenIOC and CSV, and support YARA rules on disk and in memory. Sweeps shall run against both historical telemetry and the live state of endpoints.",
+"",
+""
+],
+[
+"7.8",
+"Live sweeps shall search files on disk, processes in memory, registry and running services on demand.",
+"",
+""
+],
+[
+"7.9",
+"Administrators shall be able to write custom detection rules. Import of Sigma rules is preferred; bidder shall state support.",
+"",
+""
+],
+[
+"7.10",
+"Response actions: kill process, quarantine file, block a hash across all sites, isolate endpoint (keeping only the SMS connection), release from isolation, remote shell with full session audit, run script, collect files, memory and forensic packages, remove persistence, and roll back changes made by malware.",
+"",
+""
+],
+[
+"7.11",
+"Response actions shall run on many endpoints at once, across sites.",
+"",
+""
+],
+[
+"7.12",
+"Built-in automated response playbooks shall trigger actions by alert severity or type, with no dependency on an external SOAR.",
+"",
+""
+],
+[
+"7.13",
+"Each incident shall carry a status, assignee, analyst notes and a verdict (true or false positive).",
+"",
+""
+],
+[
+"7.14",
+"Forensic data collected from endpoints shall stay on purchaser-owned storage.",
+"",
+""
+],
+[
+"8.1",
+"The console shall be web-based over HTTPS, with no thick client to install.",
+"",
+""
+],
+[
+"8.2",
+"Role-based access control with granular privileges. Site administrators shall see and manage only their own site; global administrators shall see all sites.",
+"",
+""
+],
+[
+"8.3",
+"Console login shall support multi-factor authentication and integration with on-premise Active Directory or LDAP. SAML single sign-on with an on-premise identity provider is preferred.",
+"",
+""
+],
+[
+"8.4",
+"All administrator actions shall be recorded in a tamper-evident audit log, exportable to CSV and the SIEM.",
+"",
+""
+],
+[
+"8.5",
+"Endpoints shall be grouped by site, department or custom group, with hierarchical policy inheritance, dynamic groups by device attribute and time-based policies.",
+"",
+""
+],
+[
+"8.6",
+"Global and per-site dashboards shall show protection status, out-of-date agents, top threats, incidents by severity, unmanaged endpoints and MITRE ATT&CK coverage.",
+"",
+""
+],
+[
+"8.7",
+"Reports shall be available on demand and on schedule, from built-in and customisable templates, in PDF and CSV, and deliverable through internal SMTP.",
+"",
+""
+],
+[
+"8.8",
+"Real-time alerts shall be sent through internal SMTP, syslog and SNMP, and through an SMS gateway where the purchaser provides one.",
+"",
+""
+],
+[
+"8.9",
+"SIEM integration shall use syslog over TLS in CEF, LEEF or JSON format to an on-premise SIEM. A documented REST API covering all management functions and data shall be included at no extra cost, for SIEM and SOAR integration.",
+"",
+""
+],
+[
+"8.10",
+"Alerts and incidents shall be retained for at least 1 year, with export to archive storage.",
+"",
+""
+],
+[
+"8.11",
+"The solution shall report software and known vulnerabilities (CVE) on each endpoint, using an offline vulnerability database.",
+"",
+""
+],
+[
+"8.12",
+"Configuration and databases of every SMS and the Global Console shall support scheduled backup and tested restore.",
+"",
+""
+],
+[
+"8.13",
+"Telemetry and configuration data shall be encrypted at rest. Management servers shall accept certificates from the purchaser's internal PKI.",
+"",
+""
+],
+[
+"8.14",
+"The OEM shall supply security patches for management server software and appliances as offline packages.",
+"",
+""
+],
+[
+"9.1",
+"Bidder shall supply the hardware for 5 SMS, the Global Console and its DR replica, or the VM specification if the purchaser provides virtualisation. Sizing shall follow OEM guidelines for 1,500 endpoints and the retention in clauses 7.2 and 8.10, with RAID storage and 5-year on-site warranty.",
+"",
+""
+],
+[
+"9.2",
+"Bidder shall submit an OEM-signed sizing sheet for each tier (CPU, RAM, storage, network).",
+"",
+""
+],
+[
+"9.3",
+"1,000 endpoint licences, usable on any mix of desktops and servers on any supported OS. All modules in this specification shall be included.",
+"",
+""
+],
+[
+"9.4",
+"No separate licence shall be charged for management servers, relays, high availability, DR or API access.",
+"",
+""
+],
+[
+"9.5",
+"Licences shall include 5 years of content updates, version upgrades and OEM support.",
+"",
+""
+],
+[
+"9.6",
+"Bidder shall install and configure the 5 SMS and the Global Console, set up relays at every location, deploy agents to all endpoints across all locations, and tune policies and bandwidth caps per location. Bidder shall deliver high-level and low-level design documents and an SOP for the offline update process.",
+"",
+""
+],
+[
+"9.7",
+"Bidder shall train at least ___ purchaser administrators (purchaser to fill), delivered by OEM-certified engineers.",
+"",
+""
+],
+[
+"9.8",
+"The OEM shall provide 24x7 support through a Technical Assistance Centre in India. As remote access is not possible on an air-gapped network, critical issues shall be attended on-site within ___ hours (purchaser to fill).",
+"",
+""
+],
+[
+"9.9",
+"The OEM shall support the quoted version for the full contract term and give at least 12 months' notice of end-of-life, with a free upgrade path.",
+"",
+""
+],
+[
+"9.10",
+"Bidder shall submit a Manufacturer Authorisation Form (MAF) from the OEM for this bid.",
+"",
+""
+],
+[
+"9.11",
+"The OEM's EDR product shall be deployed in at least 3 organisations in India (Government, PSU or BFSI) with at least 1,000 endpoints each, in the last 5 years. Deployment in an air-gapped or isolated network is preferred. Purchase orders or completion certificates shall be attached.",
+"",
+""
+],
+[
+"9.12",
+"The product shall have independent test evidence from the last 2 years: participation in MITRE ATT&CK Evaluations (Enterprise), or certification from AV-TEST, AV-Comparatives or SE Labs. Any one is acceptable.",
+"",
+""
+],
+[
+"9.13",
+"The solution shall comply with applicable Government of India procurement and cybersecurity guidelines in force at bid submission.",
+"",
+""
+],
+[
+"9.14",
+"The purchaser may run a PoC on an air-gapped test network. It shall cover offline bundle import and signature check, operation of at least 10 endpoints behind a WAN emulator set to 64 kbps (measuring the traffic declared in 2.15), a link cut and recovery at a location, ransomware simulation, endpoint isolation, a USB block and the agent resource use declared in 4.4.",
+"",
+""
+]
+]

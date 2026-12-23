@@ -1,0 +1,21 @@
+# Gaps and options
+
+The [compliance matrix](compliance-matrix.md) lists every clause. These are the clauses this open-source stack
+does **not** meet, and the realistic options.
+
+| Clause(s) | Gap | Options |
+|---|---|---|
+| 6.10-6.13 | **No DLP** (content inspection, channels, user justification) | (a) Windows: Microsoft Purview endpoint DLP needs Microsoft cloud - not usable air-gapped. (b) A separately procured on-premise DLP. (c) Partial controls already here: USB write-block, BitLocker To Go enforcement, device-installation policies, file-copy telemetry. |
+| 4.6 | No per-device uninstall password / token | Restrict local admin rights by GPO; agent stop/removal raises alerts (rule 100600, disconnection). |
+| 6.7 | No temporary or offline device-access approval codes | Time-limited GPO exception groups applied by the help desk. |
+| 7.5 | No offline file-reputation database | IOC hash lists (edrctl ioc import) and YARA; Defender's local intelligence. |
+| 7.13 | No built-in case management | Integrate an on-premise open-source case tool (e.g. DFIR-IRIS) with Wazuh alerts via its API. |
+| 5.4 (part) | No automatic restore of files encrypted by ransomware | Controlled folder access prevents most encryption; Windows VSS + backup policy; auto-isolation limits spread. |
+| 5.6 (part) | No virtual patching / host IPS | CVE inventory drives patching; Windows Firewall rules by GPO for exposed services. |
+| 2.17 (part) | Alerts and telemetry share the Wazuh channel | Lower telemetry level (and EPS) on slow links keeps alert latency low. |
+| 2.26 (part) | Two hops use product AES framing instead of TLS (agent->relay on the LAN; master<->worker) | LAN segment is local; master<->worker can run inside an IPsec/WireGuard tunnel where policy requires TLS-equivalent. |
+| 3.2 / 5.2 (part) | No machine-learning engine on Linux, macOS, FreeBSD | Behaviour rules (auditd + Wazuh), ClamAV, YARA hunts. |
+| 4.1 | Several cooperating agents, not one | All are deployed and configured by one installer per OS and managed from one console. |
+
+Commercial clauses (section 9: hardware, licences, OEM support, MAF, references, MITRE evaluations) do not apply to
+an in-house open-source build; they are marked N/A in the matrix.

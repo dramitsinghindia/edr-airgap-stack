@@ -1,0 +1,6 @@
+region: sms1
+description: Container hosts in region 1 (Falco events collected)
+settings:
+  telemetry.level: standard
+  container.monitoring: true
+  labels: {role: container-host}

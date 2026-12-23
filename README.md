@@ -1,1 +1,85 @@
 # edr-airgap-stack
+
+An enterprise EDR platform for **air-gapped networks**, built from proven open-source engines and
+the control plane they lack for this setting: signed offline updates, a regional hierarchy over
+slow WAN links (64 kbps - 1.5 Mbps), per-location relays and bandwidth caps.
+
+Designed for the purchaser's specification: **1,000 endpoints, 70 locations (scalable to 100), 5 regional
+Site Management Servers (SMS), one Global console with DR**, Windows / Windows Server / Linux / macOS /
+FreeBSD / container hosts.
+
+```mermaid
+flowchart LR
+  subgraph Outside["Outside the air gap"]
+    ST[Staging PC<br/>edrctl bundle build<br/>vendor sig checks + our signature]
+  end
+  subgraph Global["Global site"]
+    IDX[(Wazuh indexer x3)]
+    MST[Wazuh master + dashboard]
+    GR[Global content repo<br/>staging -> test -> prod]
+  end
+  subgraph SMS["5 x Site Management Server"]
+    WK[Wazuh worker]
+    VR[Velociraptor server]
+    TUN[mTLS tunnel endpoint]
+    SR[SMS content repo]
+  end
+  subgraph LOC["70-100 locations"]
+    RL[Relay<br/>tunnel + cache + HTB cap]
+    EP[Endpoints<br/>Wazuh, Sysmon, Velociraptor,<br/>Defender / ClamAV, Falco]
+  end
+  ST -- "USB / data diode<br/>signed .tar.xz" --> GR
+  GR -- "rsync/SSH, delta, verified" --> SR
+  SR -- "rsync/SSH in window, capped" --> RL
+  EP -- LAN --> RL
+  RL -- "TLS 1.3 mutual auth,<br/>16-256 kbps cap" --> TUN
+  TUN --> WK & VR
+  WK -- "alerts, TLS, compressed" --> IDX
+  MST <-- cluster --> WK
+```
+
+## What is in the box
+
+| Path | What it is |
+|---|---|
+| [`edrctl/`](edrctl/) | Python control plane: signed bundles and deltas, staged channels and rollback, tiered bandwidth-capped sync with re-verification, policy inheritance with locks, IOC import (STIX/OpenIOC/CSV), shaper generator, hash-chained audit log, fleet reports. 43 tests. |
+| [`configs/`](configs/) | Production configuration: Wazuh manager/agent/indexer templates, MITRE-mapped rules, active-response scripts (isolate/release, kill, encrypted quarantine) for Linux, FreeBSD, macOS and Windows, HAProxy mTLS tunnel, relay cache, ClamAV, Sysmon, auditd, Falco, Velociraptor artifacts, systemd units. |
+| [`ansible/`](ansible/) | Deployment of every tier from an offline admin host: PKI, indexer cluster, Global, DR, 5 SMS, relays, Linux endpoints, offline update import. ansible-lint production profile. |
+| [`agents/`](agents/) | Endpoint installers: Windows (PowerShell, GPO/SCCM, `-WhatIf`), Linux, macOS, FreeBSD, Kubernetes/Docker. All install from the location relay and verify against the signed manifest. |
+| [`staging/`](staging/) | What an offline bundle contains (`sources.yml`) and how it is assembled on the internet-side staging PC. |
+| [`deploy/pki/`](deploy/pki/) | Internal CA and certificates (openssl only). |
+| [`lab/`](lab/) | End-to-end lab: indexer, master, 2 SMS behind mTLS tunnels, regional Velociraptor, content repos, a shaped relay and 2 endpoints on an isolated LAN - built from the same templates as production. |
+| [`docs/`](docs/) | Architecture, decisions, compliance matrix (every spec clause), runbooks, PoC/ATP plan, gaps. |
+
+## Tested
+
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on every push:
+
+* **lint** - ruff, shellcheck, xmllint, yamllint, ansible-lint (production), HAProxy config check;
+* **unit** - edrctl on Python 3.10 and 3.13 with real GnuPG and rsync between tiers, plus kernel-level
+  tests as root: isolation with nftables in network namespaces, HTB shapers applied with `tc`;
+* **windows** - PSScriptAnalyzer, real encrypted quarantine/restore, installer dry run;
+* **e2e** - the full lab: cluster formation, mTLS enforcement, enrolment through the relay, group policy,
+  detections reaching the Global index, custom rules via logtest, isolation over a 32 kbit/s link,
+  Velociraptor IOC sweep forwarded as a Wazuh alert, the signed update chain with tamper rejection,
+  measured steady-state WAN use, fleet reporting and SMS failover;
+* **staging-sources** - every vendor download URL in the bundle definition resolves.
+
+## Start here
+
+1. [docs/architecture.md](docs/architecture.md) - how the tiers fit, data flows, ports, sizing.
+2. [docs/compliance-matrix.md](docs/compliance-matrix.md) - each specification clause: Met / Partial / Gap, how, evidence.
+3. [docs/deployment-runbook.md](docs/deployment-runbook.md) - from bare VMs to enrolled endpoints.
+4. [docs/offline-updates.md](docs/offline-updates.md) - the daily update procedure.
+5. [docs/decisions.md](docs/decisions.md) - why each choice was made.
+6. [docs/gaps.md](docs/gaps.md) - what this stack does not do, and the options.
+
+## Versions
+
+Pinned in [VERSIONS.yml](VERSIONS.yml): Wazuh 4.14.12, Velociraptor 0.77.4, ClamAV 1.4.7 (LTS),
+Falco 0.45.2, Sysmon 15.3.
+
+## Licence
+
+This repository: MIT. Bundled third-party software keeps its own licence (Wazuh GPLv2, Velociraptor
+AGPLv3, ClamAV GPLv2, Falco Apache-2.0, Sysmon Sysinternals licence, Microsoft Defender part of Windows).

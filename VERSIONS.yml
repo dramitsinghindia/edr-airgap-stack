@@ -1,0 +1,9 @@
+# Single source of truth for component versions. Change here, then in:
+# ansible/inventories/production/group_vars/all/main.yml, staging/sources.yml, lab/images/*/Dockerfile
+wazuh: 4.14.12          # released 2026-12-21; 5.0.0 (2026-12-15) changes the architecture - evaluate separately
+velociraptor: 0.77.4    # static (musl) Linux build; fixes CVEs listed for 0.77.2/0.77.3
+clamav: 1.4.7           # long-term support line
+falco: 0.45.2
+sysmon: "15.3"
+filebeat_oss: 7.10.2    # the version Wazuh 4.x ships with
+edrctl: 1.0.0

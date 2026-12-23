@@ -1,0 +1,87 @@
+# Offline bundle definition, used on the internet-connected staging machine (spec 3.3, 3.5).
+#   staging/prepare.sh                 # assembles edr-config/ and ioc/ from this repository
+#   edrctl bundle build --sources staging/sources.yml --out /media/usb --key <signing-key-id> \
+#          [--base-manifest last-imported-manifest.json]       # adds a delta archive
+# Vendor signatures are checked here before our own signature is added: Wazuh packages carry
+# Wazuh GPG / Authenticode signatures, Velociraptor binaries the Velocidex GPG signature,
+# Microsoft files Authenticode (checked again on every endpoint), ClamAV CVDs their own signatures.
+# Versions: keep in step with VERSIONS.yml.
+sources:
+  # ---------------- Wazuh 4.14.12 (manager, indexer, dashboard, agents)
+  - {type: http, component: wazuh-packages, version: 4.14.12, url: "https://packages.wazuh.com/4.x/yum/wazuh-manager-4.14.12-1.x86_64.rpm"}
+  - {type: http, component: wazuh-packages, version: 4.14.12, url: "https://packages.wazuh.com/4.x/yum/wazuh-indexer-4.14.12-1.x86_64.rpm"}
+  - {type: http, component: wazuh-packages, version: 4.14.12, url: "https://packages.wazuh.com/4.x/yum/wazuh-dashboard-4.14.12-1.x86_64.rpm"}
+  - {type: http, component: wazuh-packages, version: 4.14.12, url: "https://packages.wazuh.com/4.x/yum/wazuh-agent-4.14.12-1.x86_64.rpm"}
+  - {type: http, component: wazuh-packages, version: 4.14.12, url: "https://packages.wazuh.com/4.x/yum/wazuh-agent-4.14.12-1.aarch64.rpm"}
+  - {type: http, component: wazuh-packages, version: 4.14.12, url: "https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-manager/wazuh-manager_4.14.12-1_amd64.deb"}
+  - {type: http, component: wazuh-packages, version: 4.14.12, url: "https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-indexer/wazuh-indexer_4.14.12-1_amd64.deb"}
+  - {type: http, component: wazuh-packages, version: 4.14.12, url: "https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-dashboard/wazuh-dashboard_4.14.12-1_amd64.deb"}
+  - {type: http, component: wazuh-packages, version: 4.14.12, url: "https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_4.14.12-1_amd64.deb"}
+  - {type: http, component: wazuh-packages, version: 4.14.12, url: "https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_4.14.12-1_arm64.deb"}
+  - {type: http, component: wazuh-packages, version: 4.14.12, url: "https://packages.wazuh.com/4.x/windows/wazuh-agent-4.14.12-1.msi"}
+  - {type: http, component: wazuh-packages, version: 4.14.12, url: "https://packages.wazuh.com/4.x/macos/wazuh-agent-4.14.12-1.intel64.pkg"}
+  - {type: http, component: wazuh-packages, version: 4.14.12, url: "https://packages.wazuh.com/4.x/macos/wazuh-agent-4.14.12-1.arm64.pkg"}
+  - {type: http, component: wazuh-packages, version: 7.10.2, url: "https://packages.wazuh.com/4.x/yum/filebeat-oss-7.10.2-x86_64.rpm"}
+  - {type: http, component: wazuh-packages, version: 7.10.2, url: "https://packages.wazuh.com/4.x/apt/pool/main/f/filebeat/filebeat-oss_7.10.2_amd64.deb", dest: filebeat-oss-7.10.2-amd64.deb}
+  - {type: http, component: wazuh-packages, version: "0.4", url: "https://packages.wazuh.com/4.x/filebeat/wazuh-filebeat-0.4.tar.gz"}
+  - {type: http, component: wazuh-packages, version: 4.14.12, url: "https://raw.githubusercontent.com/wazuh/wazuh/v4.14.12/extensions/elasticsearch/7.x/wazuh-template.json"}
+  - {type: http, component: wazuh-packages, version: key, url: "https://packages.wazuh.com/key/GPG-KEY-WAZUH"}
+
+  # ---------------- Wazuh CTI vulnerability snapshot (offline vulnerability detection, spec 8.11)
+  - type: command
+    component: wazuh-cti
+    version: daily
+    run: |
+      link=$(curl -fsS https://cti.wazuh.com/api/v1/catalog/contexts/vd_1.0.0/consumers/vd_4.8.0 \
+             | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["last_snapshot_link"])')
+      curl -fsS -o "$EDR_COMPONENT_DIR/cti-snapshot.zip" "$link"
+
+  # ---------------- Velociraptor 0.77.4 (static builds; GPG-verified against the Velocidex key)
+  - type: command
+    component: velociraptor
+    version: 0.77.4
+    run: |
+      set -e
+      V=0.77.4; B="https://github.com/Velocidex/velociraptor/releases/download/v$V"
+      cd "$EDR_COMPONENT_DIR"
+      for a in linux-amd64-musl windows-amd64.exe darwin-amd64 darwin-arm64 freebsd-amd64; do
+        f="velociraptor-v$V-$a"
+        if curl -fsS -o "$f.gz" "$B/$f.gz"; then gunzip -f "$f.gz"; else curl -fsS -o "$f" "$B/$f"; fi
+        if curl -fsS -o "$f.sig" "$B/$f.sig" 2>/dev/null; then
+          gpg --batch --verify "$f.sig" "$f" && rm -f "$f.sig"
+        else
+          echo "WARNING: no detached signature for $f; record its SHA-256 against docs.velociraptor.app/downloads" >&2
+        fi
+      done
+
+  # ---------------- ClamAV signatures (private mirror layout: CVDs + CDIFFs, spec 2.18 deltas)
+  - type: command
+    component: clamav
+    version: daily
+    run: |
+      set -e
+      cvd update
+      cp -p "$HOME"/.cvdupdate/database/* "$EDR_COMPONENT_DIR/"
+
+  # ---------------- Microsoft Defender security intelligence (offline package, Authenticode-signed)
+  - {type: http, component: defender, version: daily, url: "https://go.microsoft.com/fwlink/?LinkID=121721&arch=x64", dest: "x64/mpam-fe.exe"}
+  - {type: http, component: defender, version: daily, url: "https://go.microsoft.com/fwlink/?LinkID=121721&arch=x86", dest: "x86/mpam-fe.exe"}
+  - {type: http, component: defender, version: daily, url: "https://go.microsoft.com/fwlink/?LinkID=121721&arch=arm64", dest: "arm64/mpam-fe.exe"}
+
+  # ---------------- Sysmon 15.3
+  - type: command
+    component: sysmon
+    version: "15.3"
+    run: |
+      set -e
+      curl -fsS -o /tmp/Sysmon.zip https://download.sysinternals.com/files/Sysmon.zip
+      python3 -c 'import zipfile,sys; z=zipfile.ZipFile("/tmp/Sysmon.zip"); [z.extract(n, sys.argv[1]) for n in ("Sysmon64.exe","Sysmon.exe","Sysmon64a.exe") if n in z.namelist()]' "$EDR_COMPONENT_DIR"
+
+  # ---------------- Falco 0.45.2 (container hosts) and its rules
+  - {type: http, component: falco, version: 0.45.2, url: "https://download.falco.org/packages/deb/stable/falco_0.45.2_amd64.deb"}
+  - {type: http, component: falco, version: 0.45.2, url: "https://download.falco.org/packages/rpm/falco-0.45.2-x86_64.rpm"}
+
+  # ---------------- this repository: configs, installers, edrctl wheel, IOC lists
+  - {type: file, component: edr-config, version: repo, path: "build/edr-config/*"}
+  - {type: file, component: ioc, version: repo, path: "build/ioc/*"}
+  - {type: file, component: edrctl, version: 1.0.0, path: "build/edrctl/*"}

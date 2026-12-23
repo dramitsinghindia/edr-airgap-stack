@@ -1,0 +1,8 @@
+region: sms1
+description: Location 001 - 64 kbps link
+settings:
+  telemetry.level: minimal
+  agent.eps: 20
+  inventory.interval: 24h
+  bandwidth.cap_kbps: 16
+  labels: {site: loc001}

@@ -61,7 +61,8 @@ def main() -> None:
     render("nginx/relay-repo.conf.j2", STATE / "relay/nginx.conf", relay_repo_port=8080, edr_repo_root="/srv/edr-repo",
            relay_allowed_networks=["10.30.0.0/24", "127.0.0.1/32"])
     render("wazuh/indexer/opensearch.yml.j2", STATE / "indexer/opensearch.yml", indexer_node_name="indexer",
-           indexer_nodes=["indexer"], indexer_bind="10.10.0.10", indexer_snapshot_path="/var/lib/wazuh-indexer-snapshots")
+           indexer_nodes=["indexer"], indexer_bind="10.10.0.10", indexer_snapshot_path="",
+           indexer_conf_dir="/usr/share/wazuh-indexer/config", indexer_disk_threshold=False)
     for a in ("agent1", "agent2"):
         render("wazuh/agent/ossec.conf.j2", STATE / f"{a}/ossec.conf", agent_servers=[RELAY_IP], agent_group="loc01-lowbw",
                agent_name=a, enrollment_password=ENROLL_PASSWORD, agent_install_dir="/var/ossec",

@@ -1,0 +1,5 @@
+description: Region 5 (SMS 5)
+settings:
+  bandwidth.cap_kbps: 16
+  bandwidth.bulk_window: "22:00-06:00"
+locked: []

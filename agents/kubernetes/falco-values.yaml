@@ -1,0 +1,29 @@
+# helm install falco ./falco-<chart-version>.tgz -n falco --create-namespace -f falco-values.yaml
+# Images are pulled from the purchaser's internal registry (populated from the offline bundle).
+image:
+  registry: registry.edr.local
+  repository: falcosecurity/falco
+  tag: "0.45.2"
+driver:
+  kind: modern_ebpf
+falcoctl:
+  artifact:
+    install: { enabled: false }   # no internet: rules come from the signed bundle
+    follow: { enabled: false }
+falco:
+  json_output: true
+  json_include_output_property: true
+  file_output:
+    enabled: true
+    keep_alive: false
+    filename: /var/log/falco/events.json
+  stdout_output: { enabled: false }
+mounts:
+  volumes:
+    - name: falco-log
+      hostPath: { path: /var/log/falco, type: DirectoryOrCreate }
+  volumeMounts:
+    - name: falco-log
+      mountPath: /var/log/falco
+tolerations:
+  - operator: Exists
