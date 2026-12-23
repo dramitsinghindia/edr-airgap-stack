@@ -1,4 +1,6 @@
 """Endpoints enrol through the relay tunnel, land on their region's SMS and get group policy."""
+import re
+
 from lab import STATE, Api, sh, wait
 
 
@@ -19,12 +21,16 @@ def test_agent_connects_to_relay_only():
     assert "10.30.0.10" in out, out
 
 
+def _norm(xml: str) -> str:
+    return "".join(re.sub(r"<!--.*?-->", "", xml, flags=re.S).split())
+
+
 def test_group_policy_applied():
     # the agent must hold exactly the configuration rendered from policies/ (edrctl policy render)
-    want = "".join((STATE / "shared/loc01-lowbw/agent.conf").read_text().split())
+    want = _norm((STATE / "shared/loc01-lowbw/agent.conf").read_text())
 
     def synced():
-        return "".join(sh("agent1", "cat /var/ossec/etc/shared/agent.conf", check=False).stdout.split()) == want
+        return _norm(sh("agent1", "cat /var/ossec/etc/shared/agent.conf", check=False).stdout) == want
     wait(synced, 600, what="group agent.conf on agent1")
     conf = sh("agent1", "cat /var/ossec/etc/shared/agent.conf").stdout
     assert "<events_per_second>5</events_per_second>" in conf
