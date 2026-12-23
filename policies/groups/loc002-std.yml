@@ -1,6 +1,0 @@
-region: sms1
-description: Location 002 - 1.5 Mbps link
-settings:
-  telemetry.level: standard
-  bandwidth.cap_kbps: 256
-  labels: {site: loc002}

@@ -1,0 +1,46 @@
+# Deployment description: the single place to configure the size and shape of the estate.
+# Check it:    edrctl plan check deployment/deployment.yml
+# Apply it:    edrctl plan render deployment/deployment.yml --inventory ansible/inventories/production \
+#                --policies policies --report docs/deployment-plan.md
+# Then deploy with Ansible as usual. Full description of every key: docs/user-manual.md, chapter 3.
+#
+# EXAMPLE VALUES: replace the addresses and locations.csv with the purchaser's own.
+
+name: purchaser-edr
+
+global: {address: 10.0.10.10}        # Wazuh master + dashboard + Global content repository
+dr: {address: 10.0.20.10}            # remove this line for no DR site
+
+# 1 node (small or lab) or 3+ nodes (production); never 2
+indexers: [10.0.10.11, 10.0.10.12, 10.0.10.13]
+
+# Site Management Servers: as many as needed (1 or more). Each location is served by one SMS
+# and fails over to a standby SMS (by default the next SMS in this list).
+sms:
+  - {name: sms1, address: 10.1.0.10}
+  - {name: sms2, address: 10.2.0.10}
+  - {name: sms3, address: 10.3.0.10}
+  - {name: sms4, address: 10.4.0.10}
+  - {name: sms5, address: 10.5.0.10}
+
+retention:
+  alerts_days: 400                   # spec 8.10 (at least one year)
+  telemetry_days: 180                # spec 7.2
+
+# Bandwidth policy applied to every location unless the location sets its own value
+defaults:
+  cap_percent: 25                    # EDR share of each WAN link
+  cap_min_kbps: 16                   # floor (64 kbps links get 16 kbit/s)
+  cap_max_kbps: 512                  # ceiling for fast links
+  max_utilisation: 0.6               # planned average use of the cap; the rest is for bursts, hunts, response
+  telemetry: auto                    # auto picks the richest level that fits; or minimal | standard | full
+  transfer_window: "22:00-06:00"     # when updates may cross location links
+  sms_capacity_endpoints: 1000       # endpoints one SMS may carry including a failed neighbour's
+
+# Locations: the register is kept as a spreadsheet export (one row per location).
+# Columns: name, relay, lan, link_kbps, endpoints, and optionally sms, standby, cap_kbps, telemetry, window, eps
+locations_csv: locations.csv
+
+# Locations can also be listed here, e.g.:
+# locations:
+#   - {name: loc071, relay: 10.105.20.5, lan: 10.105.20.0/24, link_kbps: 64, endpoints: 9, sms: sms5}

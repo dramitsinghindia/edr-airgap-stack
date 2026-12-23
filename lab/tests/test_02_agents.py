@@ -1,4 +1,5 @@
 """Endpoints enrol through the relay tunnel, land on their region's SMS and get group policy."""
+import json
 import re
 
 from lab import STATE, Api, sh, wait
@@ -33,8 +34,9 @@ def test_group_policy_applied():
         return _norm(sh("agent1", "cat /var/ossec/etc/shared/agent.conf", check=False).stdout) == want
     wait(synced, 600, what="group agent.conf on agent1")
     conf = sh("agent1", "cat /var/ossec/etc/shared/agent.conf").stdout
-    assert "<events_per_second>5</events_per_second>" in conf
-    assert 'key="edr.telemetry">minimal<' in conf and 'key="site">loc01<' in conf
+    loc = json.loads((STATE / "plan.json").read_text())["plan"]["locations"][0]   # planned by edrctl
+    assert f"<events_per_second>{loc['eps']}</events_per_second>" in conf
+    assert 'key="edr.telemetry">minimal<' in conf and 'key="site">loc01-lowbw<' in conf
 
 
 def test_agent_version_reported():

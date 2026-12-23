@@ -4,7 +4,9 @@ An enterprise EDR platform for **air-gapped networks**, built from proven open-s
 the control plane they lack for this setting: signed offline updates, a regional hierarchy over
 slow WAN links (64 kbps - 1.5 Mbps), per-location relays and bandwidth caps.
 
-Designed for the purchaser's specification: **1,000 endpoints, 70 locations (scalable to 100), 5 regional
+Configurable to any size: the number of Site Management Servers and indexer nodes, every location's link,
+cap and telemetry level are set in one [deployment file](deployment/deployment.yml) that the planner checks and
+turns into the Ansible inventory and policies. The reference configuration follows the purchaser's specification: **1,000 endpoints, 70 locations (scalable to 100), 5 regional
 Site Management Servers (SMS), one Global console with DR**, Windows / Windows Server / Linux / macOS /
 FreeBSD / container hosts.
 
@@ -18,13 +20,13 @@ flowchart LR
     MST[Wazuh master + dashboard]
     GR[Global content repo<br/>staging -> test -> prod]
   end
-  subgraph SMS["5 x Site Management Server"]
+  subgraph SMS["N x Site Management Server (5 in the reference plan)"]
     WK[Wazuh worker]
     VR[Velociraptor server]
     TUN[mTLS tunnel endpoint]
     SR[SMS content repo]
   end
-  subgraph LOC["70-100 locations"]
+  subgraph LOC["locations (70-100 in the reference plan)"]
     RL[Relay<br/>tunnel + cache + HTB cap]
     EP[Endpoints<br/>Wazuh, Sysmon, Velociraptor,<br/>Defender / ClamAV, Falco]
   end
@@ -42,9 +44,10 @@ flowchart LR
 
 | Path | What it is |
 |---|---|
-| [`edrctl/`](edrctl/) | Python control plane: signed bundles and deltas, staged channels and rollback, tiered bandwidth-capped sync with re-verification, policy inheritance with locks, IOC import (STIX/OpenIOC/CSV), shaper generator, hash-chained audit log, fleet reports. 43 tests. |
+| [`edrctl/`](edrctl/) | Python control plane ([command reference](docs/edrctl-reference.md)): deployment planning, signed bundles and deltas, staged channels and rollback, tiered bandwidth-capped sync with re-verification, policy inheritance with locks, IOC import (STIX/OpenIOC/CSV), shaper generator, hash-chained audit log, fleet reports. 77 tests. |
 | [`configs/`](configs/) | Production configuration: Wazuh manager/agent/indexer templates, MITRE-mapped rules, active-response scripts (isolate/release, kill, encrypted quarantine) for Linux, FreeBSD, macOS and Windows, HAProxy mTLS tunnel, relay cache, ClamAV, Sysmon, auditd, Falco, Velociraptor artifacts, systemd units. |
-| [`ansible/`](ansible/) | Deployment of every tier from an offline admin host: PKI, indexer cluster, Global, DR, 5 SMS, relays, Linux endpoints, offline update import. ansible-lint production profile. |
+| [`deployment/`](deployment/) | The deployment description: Global, DR, indexers, any number of SMS, bandwidth defaults, retention, and the location register (CSV). `edrctl plan` checks it and generates the inventory, location policies and [sizing report](docs/deployment-plan.md). |
+| [`ansible/`](ansible/) | Deployment of every tier from an offline admin host: PKI, indexer cluster, Global, DR, every SMS, relays, Linux endpoints, offline update import. ansible-lint production profile. |
 | [`agents/`](agents/) | Endpoint installers: Windows (PowerShell, GPO/SCCM, `-WhatIf`), Linux, macOS, FreeBSD, Kubernetes/Docker. All install from the location relay and verify against the signed manifest. |
 | [`staging/`](staging/) | What an offline bundle contains (`sources.yml`) and how it is assembled on the internet-side staging PC. |
 | [`deploy/pki/`](deploy/pki/) | Internal CA and certificates (openssl only). |
@@ -67,12 +70,14 @@ CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on every push:
 
 ## Start here
 
-1. [docs/architecture.md](docs/architecture.md) - how the tiers fit, data flows, ports, sizing.
-2. [docs/compliance-matrix.md](docs/compliance-matrix.md) - each specification clause: Met / Partial / Gap, how, evidence.
-3. [docs/deployment-runbook.md](docs/deployment-runbook.md) - from bare VMs to enrolled endpoints.
-4. [docs/offline-updates.md](docs/offline-updates.md) - the daily update procedure.
-5. [docs/decisions.md](docs/decisions.md) - why each choice was made.
-6. [docs/gaps.md](docs/gaps.md) - what this stack does not do, and the options.
+1. [docs/user-manual.md](docs/user-manual.md): configuring, deploying, operating, responding, updating, troubleshooting.
+2. [docs/architecture.md](docs/architecture.md): how the tiers fit, data flows, ports.
+3. [deployment/deployment.yml](deployment/deployment.yml) and [docs/deployment-plan.md](docs/deployment-plan.md): the configuration and what it plans.
+4. [docs/compliance-matrix.md](docs/compliance-matrix.md): each specification clause, Met / Partial / Gap, how, evidence.
+5. [docs/deployment-runbook.md](docs/deployment-runbook.md): from bare VMs to enrolled endpoints.
+6. [docs/offline-updates.md](docs/offline-updates.md): the daily update procedure.
+7. [docs/edrctl-reference.md](docs/edrctl-reference.md): every `edrctl` command.
+8. [docs/decisions.md](docs/decisions.md) and [docs/gaps.md](docs/gaps.md): why each choice was made; what the stack does not do.
 
 ## Versions
 

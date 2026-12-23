@@ -59,10 +59,17 @@ jobs:
         run: |
           python3 tools/gen_cli_reference.py --check
           python3 tools/gen_compliance.py && git diff --exit-code docs/compliance-matrix.md docs/compliance-matrix.csv
+      - name: Deployment plan is valid and the generated inventory and policies match it
+        run: |
+          edrctl plan check deployment/deployment.yml
+          edrctl plan render deployment/deployment.yml --inventory ansible/inventories/production \
+            --policies policies --report docs/deployment-plan.md
+          git diff --exit-code -- ansible/inventories policies docs/deployment-plan.md
+          test -z "$(git status --porcelain -- ansible/inventories policies docs/deployment-plan.md)"
       - name: Ansible
         run: |
           cd ansible
-          ansible-playbook -i inventories/production/hosts.yml playbooks/site.yml --syntax-check
+          ansible-playbook -i inventories/production playbooks/site.yml --syntax-check
           ansible-lint --offline playbooks/ roles/
 
   unit:

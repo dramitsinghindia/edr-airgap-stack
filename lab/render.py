@@ -4,6 +4,7 @@
 The lab deliberately uses the same templates as the Ansible roles, so the end-to-end
 tests exercise exactly the configuration that is deployed.
 """
+import json
 import shutil
 import subprocess
 import sys
@@ -72,8 +73,18 @@ def main() -> None:
                agent_server_ca="/var/ossec/etc/root-ca.pem", agent_os="linux",
                agent_selftest_log="/var/log/edr-selftest.log")
     (STATE / "authd.pass").write_text(ENROLL_PASSWORD + "\n")
-    # policies -> centralized agent.conf for the lab group
-    subprocess.run([sys.executable, "-m", "edrctl.cli", "policy", "render", "--policy-dir", str(ROOT / "lab/policies"),
+    # deployment plan -> location policy, relay cap; policies -> centralized agent.conf for the lab group
+    pol = STATE / "policies"
+    shutil.rmtree(pol, ignore_errors=True)
+    shutil.copytree(ROOT / "lab/policies", pol)
+    subprocess.run([sys.executable, "-m", "edrctl.cli", "plan", "render", str(ROOT / "lab/deployment.yml"),
+                    "--inventory", str(STATE / "inventory"), "--policies", str(pol),
+                    "--report", str(STATE / "deployment-plan.md")], check=True, stdout=subprocess.DEVNULL)
+    planned = json.loads(subprocess.run([sys.executable, "-m", "edrctl.cli", "plan", "check", "--json",
+                                         str(ROOT / "lab/deployment.yml")], check=True, capture_output=True, text=True).stdout)
+    (STATE / "plan.json").write_text(json.dumps(planned, indent=2))
+    (STATE / "edr_cap_kbps").write_text(f"{planned['plan']['locations'][0]['cap_kbps']}\n")
+    subprocess.run([sys.executable, "-m", "edrctl.cli", "policy", "render", "--policy-dir", str(pol),
                     "--out", str(STATE / "shared")], check=True, stdout=subprocess.DEVNULL)
     # IOC lists (empty placeholders unless lab/iocs.csv exists)
     ioc_args = ["--csv", str(ROOT / "lab/iocs.csv")] if (ROOT / "lab/iocs.csv").exists() else []

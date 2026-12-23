@@ -16,7 +16,7 @@
     mode: "0644"
     content: |
       locations:
-      {% for h in groups['relays'] if hostvars[h].parent_sms == inventory_hostname %}
+      {% for h in groups['relays'] if inventory_hostname in [hostvars[h].parent_sms, hostvars[h].standby_sms | default('')] %}
         - {name: {{ hostvars[h].location }}, relay_ip: {{ hostvars[h].ansible_host }}, cap_kbps: {{ hostvars[h].edr_cap_kbps | default(edr_cap_kbps) }}}
       {% endfor %}
   when: shaper_mode == 'sms'

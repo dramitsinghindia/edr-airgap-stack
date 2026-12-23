@@ -1,0 +1,12 @@
+# Deployment description of the lab (same format as deployment/deployment.yml). lab/render.py plans it
+# with edrctl: the location policy, the relay's cap and the agents' event rate all come from here.
+name: edr-lab
+global: {address: 10.10.0.11}
+indexers: [10.10.0.10]
+sms:
+  - {name: sms1, address: 10.20.0.21}
+  - {name: sms2, address: 10.20.0.22}
+retention: {alerts_days: 30, telemetry_days: 7}
+locations:
+  # a 128 kbit/s link: the planner gives EDR 25 % (32 kbit/s); minimal telemetry as on a slow site
+  - {name: loc01-lowbw, relay: 10.30.0.10, lan: 10.30.0.0/24, link_kbps: 128, endpoints: 2, sms: sms1, telemetry: minimal}

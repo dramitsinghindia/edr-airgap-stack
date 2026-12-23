@@ -28,11 +28,10 @@ vuln_offline_url: "file://{{ edr_repo_root }}/published/prod/wazuh-cti/cti-snaps
 smtp_server: ""                                 # internal relay, e.g. smtp.edr.local
 soc_email: soc@edr.local
 siem_syslog_server: ""                          # e.g. siem.edr.local:6514 (TLS)
-alert_retention_days: 400                       # spec 8.10 (>= 1 year)
-telemetry_retention_days: 180                   # spec 7.2
+# alert_retention_days, telemetry_retention_days: from deployment/deployment.yml (group_vars/all/plan.yml)
 
-# ---- bandwidth defaults (per location, overridden in host_vars/relays) ----
-edr_cap_kbps: 16
-edr_bulk_window: "22:00-06:00"
+# ---- bandwidth ----
+# Per-location caps, windows and sync limits are planned in deployment/deployment.yml and written to
+# hosts.yml by 'edrctl plan render'; defaults are in group_vars/all/plan.yml (also generated).
 edr_sync_bwlimit_kbps: 12
 edr_configs_dir: "{{ playbook_dir }}/../../configs"

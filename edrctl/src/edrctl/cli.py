@@ -9,7 +9,7 @@ from pathlib import Path
 
 import yaml
 
-from . import __version__, audit, bandwidth, bundle, distribute, ioc, policy, wazuh
+from . import __version__, audit, bandwidth, bundle, distribute, ioc, plan, policy, wazuh
 from .errors import EdrError, WindowClosed
 from .repo import Repo
 
@@ -74,6 +74,36 @@ def cmd_sync(a):
         print(f"skipped: {exc}")
         return 0
     print(res or "nothing to sync")
+
+
+def cmd_plan_check(a):
+    p = plan.from_file(Path(a.deployment))
+    if a.json:
+        _print({"plan": p.to_dict(), "sizing": plan.sizing(p)})
+        return 0
+    sz = plan.sizing(p)
+    print(f"{p.name}: {sz['endpoints']} endpoints, {sz['locations']} locations, {sz['sms']} SMS, "
+          f"{len(p.indexers)} indexer node(s), DR {'yes' if p.dr_address else 'no'}")
+    for s in p.sms:
+        ld = p.sms_load[s["name"]]
+        print(f"  {s['name']:<10} {ld['locations']:>3} locations  {ld['primary_endpoints']:>5} endpoints  "
+              f"{ld['worst_case_endpoints']:>5} if {ld['worst_case_if_failed'] or '-'} fails")
+    print(f"  {'location':<16}{'sms':<8}{'standby':<9}{'endp':>5}{'link':>6}{'cap':>5}  {'level':<9}{'eps':>4}{'use':>6}")
+    for loc in sorted(p.locations, key=lambda x: (x.sms, x.name)):
+        print(f"  {loc.name:<16}{loc.sms:<8}{loc.standby or '-':<9}{loc.endpoints:>5}{loc.link_kbps:>6}{loc.cap_kbps:>5}  "
+              f"{loc.telemetry:<9}{loc.eps:>4}{loc.utilisation:>6.0%}")
+    for w in p.warnings:
+        print(f"warning: {w}")
+    print("plan OK")
+    return 0
+
+
+def cmd_plan_render(a):
+    p = plan.from_file(Path(a.deployment))
+    for f in plan.render(p, Path(a.deployment).name, a.inventory, a.policies, a.report):
+        print(f"wrote {f}")
+    for w in p.warnings:
+        print(f"warning: {w}")
 
 
 def cmd_policy_render(a):
@@ -256,6 +286,35 @@ edrctl sync --upstream edr@sms1:/srv/edr-repo --bwlimit-kbps 16 --window 22:00-0
     s.add_argument("--force", action="store_true", help="ignore the transfer window")
     s.add_argument("--rsh", metavar="CMD", help="SSH command for rsync (default: ssh with AES-GCM/ChaCha20 and batch mode)")
     s.set_defaults(func=cmd_sync)
+
+    # ---- plan --------------------------------------------------------------------------------
+    pl = sub.add_parser("plan", help="check a deployment description and generate inventory and policies",
+                        description="One deployment file (number of SMS and indexers, locations, links, endpoint counts)\n"
+                                    "drives the Ansible inventory, location policies and sizing report.",
+                        formatter_class=RAW)
+    pl = pl.add_subparsers(dest="sub", required=True, metavar="SUBCOMMAND")
+    s = _cmd(pl, "check", "validate a deployment file and show the derived plan", """
+Validate deployment.yml (and its locations CSV), derive what was left out - each location's SMS, standby
+SMS, EDR cap, telemetry level and event rate - and check that it can work: every location fits its cap,
+every SMS can carry its locations plus a failed neighbour's, no duplicate names, addresses or
+overlapping LANs, and 1 or 3+ indexer nodes. Exit code 2 with every problem listed when it cannot work.""", """
+edrctl plan check deployment/deployment.yml
+edrctl plan check deployment/deployment.yml --json > plan.json""")
+    s.add_argument("deployment", help="deployment file (YAML); see deployment/deployment.yml")
+    s.add_argument("--json", action="store_true", help="print the full derived plan and sizing as JSON")
+    s.set_defaults(func=cmd_plan_check)
+    s = _cmd(pl, "render", "write the Ansible inventory, location policies and sizing report", """
+Check the plan, then write <inventory>/hosts.yml, <inventory>/group_vars/all/plan.yml, one policy file
+per location in <policies>/groups/ (and a region file per SMS if missing) and a Markdown sizing
+report. Generated files say so in their first line; policy files of locations no longer in the plan
+are removed. Hand-edited files (global.yml, regions/*.yml, endpoints.yml) are never overwritten.""", """
+edrctl plan render deployment/deployment.yml --inventory ansible/inventories/production \\
+       --policies policies --report docs/deployment-plan.md""")
+    s.add_argument("deployment", help="deployment file (YAML)")
+    s.add_argument("--inventory", metavar="DIR", help="Ansible inventory directory to write")
+    s.add_argument("--policies", metavar="DIR", help="policy directory to write location policies into")
+    s.add_argument("--report", metavar="FILE", help="Markdown sizing report to write")
+    s.set_defaults(func=cmd_plan_render)
 
     # ---- policy ------------------------------------------------------------------------------
     pol = sub.add_parser("policy", help="render endpoint policies into Wazuh group configurations",

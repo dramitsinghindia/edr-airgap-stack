@@ -49,16 +49,14 @@ workers and agents fetch it on check-in.
 
 ## Sizing
 
-| Node | vCPU | RAM | Disk | Basis |
-|---|---|---|---|---|
-| Indexer (x3) | 8 | 32 GB | 1 TB SSD each | 1,500 agents, alerts kept 400 days, archives optional |
-| Global (master + dashboard + repo) | 8 | 16 GB | 300 GB | API, dashboard, repository (3-5 bundles) |
-| SMS (x5) | 8 | 16 GB | 1 TB | Wazuh worker for up to 500 agents (absorbs a failed region), Velociraptor filestore, 180 days raw telemetry if archives are on |
-| DR | 8 | 32 GB | 3 TB | Standby indexer restoring snapshots + cold master |
-| Relay | 2 | 2 GB | 50 GB | Cache of 2-3 bundles; any Linux host or small VM |
+Sizing follows from the deployment plan: `edrctl plan render ... --report docs/deployment-plan.md` lists the
+vCPU, RAM and disk of every node, derived from the endpoint count, the telemetry level of each location, the
+retention periods and the load each SMS carries when a neighbour fails. For the reference design (1,000
+endpoints, 70 locations, 5 SMS, 3 indexers, alerts kept 400 days) see [deployment-plan.md](deployment-plan.md).
+The figures are planning estimates; confirm them with the PoC measurements (`bandwidth-steady-state.json` from the
+e2e lab and the per-endpoint figures measured on the purchaser's endpoints).
 
-Measured WAN use per endpoint in the lab is published by CI as `bandwidth-steady-state.json`; use it with
-`edrctl bandwidth budget` to set each location's cap.
+Fixed minimums: Global 8 vCPU / 16 GB / 300 GB; relay 2 vCPU / 2 GB / 50 GB.
 
 ## Security model
 

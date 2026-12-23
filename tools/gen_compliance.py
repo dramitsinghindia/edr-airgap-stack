@@ -38,7 +38,7 @@ M, P, G, NA = "Met", "Partial", "Gap", "N/A"
 E2E = "lab/tests/"
 # clause: (status, how it is met / what is missing, evidence)
 DATA = {
- "2.1": (M, "Wazuh master on the Global node; one Wazuh worker per SMS (5); each relay has a parent SMS in the inventory.", "ansible/inventories; " + E2E + "test_01_platform.py::test_cluster_has_master_and_both_sms_workers"),
+ "2.1": (M, "Wazuh master on the Global node; one Wazuh worker per SMS (5 in the reference plan, any number configurable); every location is assigned a parent and a standby SMS by the deployment plan.", "deployment/deployment.yml; edrctl/tests/test_plan.py; " + E2E + "test_01_platform.py::test_cluster_has_master_and_both_sms_workers"),
  "2.2": (M, "Each SMS runs the Wazuh worker (analysis, alerting, active response), a regional Velociraptor server, the content repository and its own logs.", E2E + "test_02, test_03, test_05"),
  "2.3": (P, "A relay per location caches each update once (edrctl sync + nginx) and carries all EDR traffic through one mTLS tunnel. The relay must be a Linux host (existing Linux server, small VM or fanless box), not any Windows endpoint.", E2E + "test_06_updates.py"),
  "2.4": (P, "Agents list relay -> standby relay -> SMS; HAProxy fails over between SMS automatically. A standby relay needs its own sync timer; promotion of a Windows endpoint to relay is not automatic.", "configs/wazuh/agent/ossec.conf.j2; configs/haproxy/relay.cfg.j2"),
@@ -48,12 +48,12 @@ DATA = {
  "2.8": (P, "Defender/ClamAV/Sysmon/Velociraptor keep working offline. Wazuh buffers up to queue_size events in memory (max 100 000) and resyncs FIM/inventory state on reconnect; 7 days of full event history is not guaranteed at 'standard' level.", "configs/wazuh/agent/ossec.conf.j2 (client_buffer)"),
  "2.9": (P, "Indexer: 3-node cluster plus nightly snapshots to the DR repository (RPO 24 h). Wazuh master: cold standby rebuilt from nightly config backup (documented RTO about 4 h). No automatic master failover.", "ansible/roles/backup, roles/wazuh_indexer; docs/operations.md"),
  "2.10": (M, "If an SMS tunnel or SMS fails, relays move agents to the standby SMS automatically; agents keep protecting meanwhile.", E2E + "test_09_failover.py"),
- "2.11": (M, "A Wazuh worker handles thousands of agents; sizing in docs/architecture.md allows one SMS to absorb another's locations; 1,500 endpoints / 100 locations need no redesign.", "docs/architecture.md#sizing"),
+ "2.11": (M, "Locations, endpoints and SMS are rows in the deployment plan; edrctl plan checks that every SMS can absorb a failed neighbour's locations and sizes the nodes (docs/deployment-plan.md); 1,500 endpoints / 100 locations need only new rows.", "docs/architecture.md#sizing"),
  "2.12": (M, "chrony with internal NTP servers only on every server; Wazuh and Velociraptor log ISO-8601 timestamps with zone.", "ansible/roles/common"),
- "2.13": (M, "Plain RHEL/Ubuntu VMs on VMware, Hyper-V or KVM; per-tier sizing published.", "docs/architecture.md#sizing"),
+ "2.13": (M, "Plain RHEL/Ubuntu VMs on VMware, Hyper-V or KVM; per-node sizing generated from the deployment plan.", "docs/deployment-plan.md"),
  "2.14": (M, "HTB cap per location on the relay uplink (and per relay on the SMS); measured in the lab at a 32 kbit/s cap.", E2E + "test_07_bandwidth.py; edrctl/tests (kernel tc test)"),
  "2.15": (M, "Measured per endpoint and direction in the lab (artifact bandwidth-steady-state.json); planning figures from `edrctl bandwidth budget`.", E2E + "test_07_bandwidth.py"),
- "2.16": (M, "Caps per location (relay and SMS shapers), transfer windows and bandwidth limits per tier (edrctl sync --window/--bwlimit-kbps).", "edrctl/tests/test_repo_distribute.py::test_transfer_window_and_bwlimit"),
+ "2.16": (M, "Caps per location (relay and SMS shapers), transfer windows and bandwidth limits per tier, set per location in the deployment plan or derived from the link speed (edrctl plan).", "edrctl/tests/test_repo_distribute.py::test_transfer_window_and_bwlimit"),
  "2.17": (P, "HTB gives Wazuh and Velociraptor control traffic priority over bulk sync. Alerts and telemetry share the Wazuh channel, so they cannot be prioritised separately on the wire; the agent EPS cap bounds telemetry.", "edrctl/src/edrctl/bandwidth.py"),
  "2.18": (M, "Delta archives for removable media; between tiers rsync sends only changed blocks (--link-dest, --fuzzy); ClamAV CDIFFs. Agent upgrades are full packages, but cross each WAN link once.", "edrctl/tests/test_bundle.py::test_delta_*; " + E2E + "test_06::test_unchanged_files_not_resent"),
  "2.19": (P, "Telemetry level per group (event filters, EPS, inventory intervals). FIM and inventory send deltas only. There is no general event de-duplication/aggregation on the agent.", "edrctl/src/edrctl/policy.py"),

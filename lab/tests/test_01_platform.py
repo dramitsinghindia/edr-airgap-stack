@@ -1,5 +1,5 @@
 """Global tier and tunnels: cluster formed, indexer healthy, tunnel enforces mutual TLS."""
-from lab import Api, sh, wait
+from lab import STATE, Api, sh, wait
 
 
 def test_cluster_has_master_and_both_sms_workers():
@@ -42,7 +42,8 @@ def test_tunnel_refuses_weak_tls():
 
 def test_relay_shaper_installed():
     out = sh("relay1", "tc class show dev $(ip -o -4 addr show | awk '$4 ~ /^10.20.0.30\\// {print $2}')").stdout
-    assert "htb" in out and "rate 32Kbit" in out, out
+    cap = (STATE / "edr_cap_kbps").read_text().strip()      # planned by edrctl from lab/deployment.yml
+    assert "htb" in out and f"rate {cap}Kbit" in out, out
 
 
 def test_endpoints_have_no_route_except_relay():

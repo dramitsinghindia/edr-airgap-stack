@@ -5,7 +5,7 @@ import time
 from lab import STATE, sh
 
 WINDOW = 300  # seconds of steady state
-CAP_KBPS = 32
+CAP_KBPS = int((STATE / "edr_cap_kbps").read_text())   # planned by edrctl from lab/deployment.yml
 
 
 def _bytes():

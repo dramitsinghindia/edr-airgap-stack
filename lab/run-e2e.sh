@@ -25,6 +25,8 @@ fi
 
 log "rendering configuration from production templates"
 python3 "$LAB/render.py"
+# the relay cap comes from the deployment plan (lab/deployment.yml), as on a production relay
+EDR_CAP_KBPS=$(cat "$STATE/edr_cap_kbps"); export EDR_CAP_KBPS
 
 log "building images"
 $DC --profile agents build

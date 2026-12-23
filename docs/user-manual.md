@@ -1,0 +1,469 @@
+# User manual
+
+For the people who configure, run and use the air-gapped EDR system: the **EDR administrator** (plans and
+deploys the estate, keeps it healthy), the **update officer** (moves signed updates across the air gap),
+**SOC analysts** (watch alerts, investigate, respond) and **regional administrators** (look after one SMS
+and its locations).
+
+Command details are in the [edrctl reference](edrctl-reference.md); design background in
+[architecture.md](architecture.md) and [decisions.md](decisions.md).
+
+**Contents**
+
+1. [The system in one page](#1-the-system-in-one-page)
+2. [Roles and where they work](#2-roles-and-where-they-work)
+3. [Configuring the deployment](#3-configuring-the-deployment)
+4. [Endpoint policies](#4-endpoint-policies)
+5. [Deploying](#5-deploying)
+6. [Installing and managing endpoints](#6-installing-and-managing-endpoints)
+7. [Daily operation for SOC analysts](#7-daily-operation-for-soc-analysts)
+8. [Responding to an incident](#8-responding-to-an-incident)
+9. [Threat hunting and forensics](#9-threat-hunting-and-forensics)
+10. [Offline updates](#10-offline-updates)
+11. [Bandwidth](#11-bandwidth)
+12. [Reports, audit and health](#12-reports-audit-and-health)
+13. [Troubleshooting](#13-troubleshooting)
+14. [Reference](#14-reference)
+
+---
+
+## 1. The system in one page
+
+```
+ staging PC (outside) --USB/diode--> GLOBAL ------------------------------- INDEXER x1 or x3+
+   builds signed bundles             Wazuh master, dashboard, content repo       alert store
+                                        |  cluster + content pull
+                         +--------------+--------------+
+                       SMS 1          SMS 2   ...    SMS n        (any number, one per region)
+                 Wazuh worker, Velociraptor, tunnel endpoint, content repo
+                         |  TLS 1.3 mutual-auth tunnel, capped per location
+                  relay (one per location): tunnel + update cache + traffic cap
+                         |  LAN
+                  endpoints: Wazuh agent, Sysmon, Velociraptor, Defender / ClamAV, Falco
+```
+
+* **Endpoints** talk only to their location's **relay**. The relay carries all EDR traffic of the location
+  to its **SMS** through one encrypted tunnel, capped to the location's share of the WAN link, and serves
+  updates from a local cache so each update crosses the WAN once.
+* Each **SMS** analyses and responds for its region and keeps working if the link to Global is down. If an
+  SMS fails, its relays switch to a **standby SMS**.
+* **Global** holds the single console, the central policy and the master update repository. Alerts from
+  every SMS are stored on the **indexer** nodes.
+* **Updates** are built on an internet-connected staging PC, signed with the organisation's offline key,
+  carried across the air gap and checked again at every tier.
+
+## 2. Roles and where they work
+
+| Role | Works on | Main tools |
+|---|---|---|
+| EDR administrator | offline admin host (inside the air gap) | `deployment/deployment.yml`, `edrctl plan`, `policies/`, Ansible |
+| Update officer | staging PC, then the Global node | `edrctl bundle build`, `playbooks/offline-update.yml`, `edrctl repo` |
+| SOC analyst | Wazuh dashboard (`https://<global>`), Velociraptor GUI of each region (`https://<sms>:8889`) | alerts, active response, hunts |
+| Regional administrator | own SMS and its relays | dashboard (own region only), `edrctl repo status`, `tc -s class show` |
+
+Accounts: dashboard users and roles are managed in the dashboard (Security → Internal users / Roles, or
+LDAP/SAML, see [security-hardening.md](security-hardening.md)). A regional role restricts a user to alerts
+with `agent.labels.edr.region: <smsN>`.
+
+## 3. Configuring the deployment
+
+The size and shape of the estate are described in **one file**, `deployment/deployment.yml`, with the
+location register in `deployment/locations.csv`. Everything else that depends on them (the Ansible
+inventory, one policy per location, enrollment certificates, traffic shapers, the sizing report) is
+generated from it. Change the file, check it, render, deploy.
+
+```sh
+edrctl plan check  deployment/deployment.yml          # validate and show the derived plan
+edrctl plan render deployment/deployment.yml \
+       --inventory ansible/inventories/production --policies policies --report docs/deployment-plan.md
+git diff                                                  # review what changes
+cd ansible && ansible-playbook playbooks/site.yml --ask-vault-pass
+```
+
+### 3.1 What can be configured
+
+| Key | Meaning | Default |
+|---|---|---|
+| `name` | Name of the deployment (appears in reports) | `edr` |
+| `global.address` | Global node (Wazuh master, dashboard, content repository) | required |
+| `dr.address` | DR node; leave out for no DR | none |
+| `indexers` | Indexer node addresses (or `{name, address}`): **1** node for small estates, **3 or more** for production. Two is refused (no quorum). With 3+ nodes every alert is kept twice. | required |
+| `sms` | List of `{name, address[, host]}`: **any number of Site Management Servers**, at least one. `host` is the Ansible host name (default `edr-<name>`). | required |
+| `retention.alerts_days` | How long alerts are kept in the indexer | 400 |
+| `retention.telemetry_days` | How long raw events are kept on the SMS | 180 |
+| `defaults.cap_percent` | EDR share of each location's WAN link | 25 |
+| `defaults.cap_min_kbps` / `cap_max_kbps` | Floor and ceiling for the derived cap (the cap never exceeds the link) | 16 / 512 |
+| `defaults.max_utilisation` | Planned average use of a cap; the rest is kept for bursts, hunts and response | 0.6 |
+| `defaults.telemetry` | `auto` (richest of standard/minimal that fits) or `minimal`, `standard`, `full` for every location | auto |
+| `defaults.transfer_window` | When updates may cross location links, e.g. `22:00-06:00`, `22:00-06:00,13:00-14:00` or `always` | 22:00-06:00 |
+| `defaults.notify_seconds` | Agent keep-alive interval used in planning | 60 |
+| `defaults.sms_capacity_endpoints` | Endpoints one SMS may carry, **including** a failed neighbour's | 1000 |
+| `defaults.sync_bwlimit_percent` | Share of the cap that content sync may use inside its window | 75 |
+| `locations` / `locations_csv` | The locations, listed in the file and/or in a CSV register | at least one |
+
+**Per location** (a row of `locations.csv` or an entry under `locations`):
+
+| Column | Meaning | If left empty |
+|---|---|---|
+| `name` | Location name; also the Wazuh agent group (lower-case letters, digits, `-`) | required |
+| `relay` | Relay address that endpoints dial | required |
+| `lan` | Location LAN, e.g. `10.101.1.0/24` (only this network may use the relay) | required |
+| `link_kbps` | WAN link speed in kbit/s | required |
+| `endpoints` | Number of endpoints (planned or actual) | required |
+| `sms` | Serving SMS | the least-loaded SMS |
+| `standby` | Failover SMS | the next SMS in the `sms` list |
+| `cap_kbps` | EDR cap on the link | `cap_percent` of the link, within floor and ceiling |
+| `telemetry` | `minimal`, `standard` or `full` | `defaults.telemetry` |
+| `window` | Transfer window for updates | `defaults.transfer_window` |
+| `eps` | Events per second each agent may send (the rest waits in the agent's buffer) | the endpoint's share of the cap (2-100) |
+
+### 3.2 What the planner checks
+
+`edrctl plan check` lists **every** problem at once and exits with code 2 if the plan cannot work:
+
+| Problem reported | What to do |
+|---|---|
+| `N endpoints need at least X kbit/s even at 'minimal' telemetry; the cap is Y` | Raise `cap_kbps` for that location (or `cap_percent`), upgrade the link, or split the location |
+| `'standard' telemetry needs about X kbit/s, cap is Y` | Use `minimal` there, or raise the cap |
+| `SMS smsN: E endpoints if smsM fails exceeds sms_capacity_endpoints` | Add an SMS, move locations, or spread standbys (`standby` column) |
+| `indexers: use 1 node, or 3 or more` | Add a third node or use one |
+| `duplicate address`, `LANs ... overlap`, `not an IP address`, `unknown keys` | Correct the register |
+| `sms 'x' is not defined` | Add the SMS to `sms`, or fix the location's `sms`/`standby` |
+
+Warnings (shown but not fatal): only one SMS (no failover), a relay outside its LAN, a location with no
+endpoints yet, a very small cap.
+
+### 3.3 Common changes
+
+**Add locations.** Add rows to `locations.csv` (only the five required columns), then check and render.
+New relays are created by `playbooks/relays.yml`; then **re-issue the SMS enrollment certificates**, which
+name the relays each SMS serves:
+
+```sh
+rm .pki/sms*-enroll.pem .pki/sms*-enroll-key.pem
+ansible-playbook playbooks/pki.yml && ansible-playbook playbooks/sms.yml --tags wazuh_manager
+ansible-playbook playbooks/relays.yml --limit relay-loc071
+```
+
+**Add an SMS** (e.g. a sixth region). Add it to `sms`, move locations to it (set their `sms`) or leave the
+planner to balance new locations; check, render, then `playbooks/pki.yml`, `playbooks/sms.yml --limit
+edr-sms6`, and `playbooks/relays.yml` for the locations whose SMS or standby changed (the plan report marks
+both). Endpoints follow their relay; nothing changes on them.
+
+**Run with fewer SMS** (a small estate): list one or two SMS. With one SMS there is no failover; the
+planner warns.
+
+**Change a location's bandwidth.** Set `cap_kbps` (or change `link_kbps` after a link upgrade), check,
+render, `ansible-playbook playbooks/relays.yml --limit relay-<loc>` and `playbooks/sms.yml --tags shaper`.
+Telemetry level and event rate follow automatically unless set explicitly.
+
+**Change how long data is kept.** Edit `retention`, render, `ansible-playbook playbooks/indexer.yml`.
+
+**Single indexer.** `indexers: [10.0.10.11]`: alerts are kept once; rely on the nightly snapshot to the DR
+node for protection.
+
+### 3.4 Files the planner writes
+
+| File | Owner |
+|---|---|
+| `ansible/inventories/production/hosts.yml` | generated |
+| `ansible/inventories/production/group_vars/all/plan.yml` | generated |
+| `policies/groups/<location>.yml` | generated (one per location; removed when the location is removed) |
+| `docs/deployment-plan.md` | generated sizing report: hardware per node, load per SMS with failover, budget per location |
+| `ansible/inventories/production/endpoints.yml` | **yours**: hand-managed hosts (Linux endpoints) |
+| `policies/global.yml`, `policies/regions/*.yml`, other files in `policies/groups/` | **yours** |
+| `ansible/inventories/production/group_vars/*` (other files) | **yours**: versions, NTP, SIEM, secrets |
+
+Generated files start with a "Generated by 'edrctl plan render'" line. Do not edit them: CI fails if they
+differ from what the deployment file produces.
+
+## 4. Endpoint policies
+
+Endpoint behaviour is set in three layers, merged in this order: `policies/global.yml` (organisation),
+`policies/regions/<sms>.yml` (region), `policies/groups/<group>.yml` (location or special group). A later
+layer overrides an earlier one, except for keys the earlier layer lists under `locked`.
+
+```yaml
+# policies/global.yml
+settings:
+  fim.realtime: ["C:\\Windows\\System32\\drivers\\etc", /etc]
+  sca.interval: 24h
+locked: [fim.realtime, sca.interval]      # regions and locations cannot change these
+```
+
+Location group files are generated from the deployment plan (telemetry level, event rate, buffer, cap,
+labels). Add your own groups by hand, for example for container hosts or servers that need `full`
+telemetry: create `policies/groups/<name>.yml` with `region:` and `settings:`, and install those
+endpoints with that group name.
+
+| Setting | Meaning | Default |
+|---|---|---|
+| `telemetry.level` | `minimal`: key Security events, Sysmon process/driver/LSASS/registry events, Defender, service installs. `standard`: adds network and DNS (Sysmon 3, 22), file creation, PowerShell script blocks, AppLocker, Linux auditd. `full`: every event of those channels | standard |
+| `agent.eps` | Events per second the agent sends (also the FIM event rate); bursts wait in the agent buffer | 100 |
+| `agent.queue_size` | Agent buffer size in events (store-and-forward while the link is down) | 20000 |
+| `sync.max_eps` | Inventory and FIM state sync rate; 0 = by level (1 / 5 / 10) | 0 |
+| `fim.realtime` / `fim.scheduled` | Paths watched in real time / on schedule | - |
+| `fim.frequency_seconds` | Scheduled FIM scan interval | 43200 |
+| `inventory.interval` | Hardware/software/port inventory interval | 12h |
+| `sca.interval` | Configuration assessment interval | 24h |
+| `rootcheck.frequency_seconds` | Rootkit check interval | 43200 |
+| `container.monitoring` | Collect Falco events (container hosts) | false |
+| `labels` | Extra labels on every alert of the group (e.g. `site`, `owner`) | - |
+
+`edrctl policy render --policy-dir policies --out build/wazuh-groups` shows the effective settings and
+where each came from (`effective.json`). The Ansible Wazuh role renders and uploads them; agents receive
+a new group configuration on their next check-in and restart once to apply it.
+
+## 5. Deploying
+
+The step-by-step procedure is in [deployment-runbook.md](deployment-runbook.md). In short:
+
+1. Fill `deployment/deployment.yml` and `locations.csv`; `edrctl plan check`; `edrctl plan render`.
+2. Fill the secrets (`group_vars/all/vault.yml`, encrypt with `ansible-vault`).
+3. `ansible-playbook playbooks/pki.yml` (internal CA and every certificate).
+4. Import the first full bundle on Global ([section 10](#10-offline-updates)).
+5. `ansible-playbook playbooks/site.yml`: indexers, Global, each SMS, relays, DR.
+6. Install endpoints ([section 6](#6-installing-and-managing-endpoints)).
+7. Acceptance tests from [poc-atp.md](poc-atp.md).
+
+## 6. Installing and managing endpoints
+
+Every installer fetches packages from the **location relay** (`http://<relay>:8080`), checks them against
+the signed manifest, enrolls with the location's group, and sets up the relay as the only server. Supported
+versions per platform are those of the Wazuh 4.14 agent, as listed in the OS matrix of the specification
+(Table 4A).
+
+| Platform | How |
+|---|---|
+| Windows, Windows Server | `Install-EDRAgent.ps1 -Relay <relay> -Group <location> -EnrollmentPassword <pw>` from GPO startup script or SCCM. Add `-StandbyRelay`, `-BlockUsbStorageWrite`. Try `-WhatIf` first. |
+| Linux (Debian/Ubuntu and RHEL-family distributions) | `install-edr-agent.sh --relay <relay> --group <location> --password-file <file>`; `--containers` on Docker/Kubernetes hosts. Or Ansible: add hosts to `endpoints.yml` with `agent_relay` and `agent_group`, run `playbooks/agents-linux.yml`. |
+| macOS | `agents/macos/install-edr-agent.sh` through MDM, with a PPPC profile granting Full Disk Access |
+| FreeBSD | `agents/freebsd/install-edr-agent.sh` |
+| Kubernetes | Falco DaemonSet with `agents/kubernetes/falco-values.yaml`; Wazuh agent on each node as for Linux |
+
+**Upgrade agents** when a bundle brings a new version: re-run the installer during the maintenance window
+(GPO/SCCM, or `agents-linux.yml`). The package crosses each WAN link once.
+
+**Moving an endpoint to another location**: reinstall with the new relay and group, or change its group in
+the dashboard (Agents → agent → Groups) and its relay address in `ossec.conf`.
+
+**Removing an endpoint**: uninstall the packages, then delete the agent in the dashboard (Agents →
+Remove) so it no longer shows as disconnected.
+
+**Finding machines without EDR**: `edrctl report unmanaged` against an Active Directory or CMDB export
+([section 12](#12-reports-audit-and-health)).
+
+## 7. Daily operation for SOC analysts
+
+Open the dashboard at `https://<global-address>` and sign in.
+
+* **Security events** (Threat Hunting → Events): every alert from every region. Filter with
+  `rule.groups: edr*` for this system's detections, `rule.level >= 10` for what needs attention,
+  `agent.labels.edr.region: sms2` for one region, `agent.labels.site: loc014` for one location.
+* **MITRE ATT&CK** view: the same alerts by tactic and technique.
+* **Agents**: status per endpoint (active, disconnected, never connected), version, group.
+* **Vulnerability detection**: CVEs per endpoint from the offline vulnerability feed.
+* **Configuration assessment**: CIS benchmark results per endpoint.
+
+**Severity.** Wazuh levels 0-15; this system's detections use:
+
+| Level | Meaning | Examples |
+|---|---|---|
+| 13 | Act now; many trigger automatic isolation | ransomware, LSASS memory access, IOC process match |
+| 12 | Investigate today | malware found, Defender disabled, lateral-movement service, C2 IOC hit, failed response |
+| 10 | Review | brute force, WMI shell, configuration change, endpoint isolated |
+| 3-8 | Information | device connected, hunt completed, endpoint released |
+
+The full list of rules is in [section 14](#14-reference). Alert e-mails (level 12+) go to the SOC mailbox
+and alerts are forwarded to the SIEM if configured.
+
+**Triage routine:** open the alert, check the endpoint (Agents → agent: recent alerts, inventory,
+vulnerabilities), decide: false positive (note it, and ask the administrator for a tuning rule), or
+incident ([section 8](#8-responding-to-an-incident)).
+
+## 8. Responding to an incident
+
+| Action | How | What happens on the endpoint |
+|---|---|---|
+| **Isolate** | Dashboard: Agents → agent → Active response → `isolate-host` (Windows endpoints: `win-isolate-host`) | Host firewall blocks all traffic except to its relay and SMS, so the EDR stays connected. Alert 100700. |
+| **Release** | Same command with the argument `release` | Previous firewall state restored. Alert 100701. |
+| **Kill the process / quarantine the file named in an alert** | Automatic for the rule groups below; or run `kill-process` / `quarantine-file` (Windows: `win-edr-response`) on that alert | Process ended, or file encrypted (AES-256) into the quarantine store where it cannot run. Alert 100702. |
+| **Kill or quarantine anything else** | Velociraptor (regional GUI) → the endpoint → shell artifact (`Linux.Sys.BashShell`, `Windows.System.PowerShell`) running `edr-response kill <pid\|path>` / `edr-response quarantine <path>` (Windows: `edr-response.ps1 -Action quarantine -Target <path>`) | Same as above, logged in the endpoint's `active-responses.log` and alerted |
+| **Restore a quarantined file** | Same way, `edr-response list` then `edr-response restore <id>` (Windows: `-Action restore -Target <id>`) | File decrypted back to its original place |
+
+From the command line (scripts, SOAR), the same through the Wazuh API:
+
+```sh
+curl --cacert root-ca.pem -H "Authorization: Bearer $TOKEN" -X PUT \
+  "https://<global>:55000/active-response?agents_list=017" \
+  -H 'Content-Type: application/json' -d '{"command": "!isolate-host"}'
+# release: -d '{"command": "!isolate-host", "arguments": ["release"]}'
+# Windows endpoints: "!isolate-host.cmd"
+```
+
+**Automatic response.** Alerts in group `edr_auto_isolate` (rules 100101, 100200, 100300, 100301, 100402)
+isolate the endpoint for 24 hours; alerts in `edr_auto_quarantine` (100150, 100203) quarantine the file.
+Release early as above when the endpoint is clean.
+
+**Block an indicator everywhere.** Add it to a CSV in `staging/feeds/` (`Type,Value,Source`, Type one of
+`sha256`, `md5`, `ip`, `domain`) and ship it in the next bundle, or, for an urgent block, run
+`edrctl ioc import --csv urgent.csv --out /tmp/ioc` on the admin host and copy the four `edr-ioc-*` files to
+`/var/ossec/etc/lists/` on Global and every SMS, then restart the manager. Rules 100200-100203 alert (and
+isolate or quarantine) on matches.
+
+**Typical ransomware case:** alert 100300/100101 → endpoint isolated automatically → confirm in the
+dashboard → hunt for the same hash in the region ([section 9](#9-threat-hunting-and-forensics)) → collect
+triage data → reimage or clean → release.
+
+## 9. Threat hunting and forensics
+
+Each region has its own Velociraptor server: `https://<sms-address>:8889` (accounts are created by the
+regional administrator: `velociraptor --config /etc/velociraptor/server.config.yaml user add <name> --role investigator`).
+
+* **IOC sweep across a region:** Hunt Manager → New hunt → artifact `Custom.EDR.IOCSweep` → paste the IOC CSV
+  and the folders to search. Matches appear in the hunt **and as alert 100801 in the Global console**, so
+  all regions' results are seen in one place. Run the same hunt on each regional server for a full sweep.
+* **Live investigation of one endpoint:** search the host → Collected artifacts → e.g.
+  `Windows.System.Pslist`, `Windows.Network.Netstat`, `Generic.Forensic.Timeline`, `Linux.Sys.Pslist`.
+* **Triage collection for forensics:** `Windows.KapeFiles.Targets` (event logs, registry, prefetch, MFT) or
+  `Generic.Collectors.File`; download the result from the server. Memory: `Windows.Memory.Acquisition`.
+* **Bandwidth:** hunts run on the endpoint and only results travel, but a large collection from a 64 kbps
+  location takes hours: set the collection's rate limit and prefer targeted artifacts. Collection traffic
+  shares the location's cap with alerts (alerts have priority).
+
+## 10. Offline updates
+
+Full procedure: [offline-updates.md](offline-updates.md). Daily routine of the update officer:
+
+1. **Staging PC:** `staging/prepare.sh`, then
+   `edrctl bundle build --sources staging/sources.yml --out /media/usb --key <KEYID> --base-manifest /media/usb/last-imported-manifest.json`.
+   Carry the **delta** archive across (the full archive only the first time).
+2. **Global:** `ansible-playbook playbooks/offline-update.yml -e bundle=/media/usb/<archive>`. A bundle that
+   fails its signature or any file hash is rejected and logged; nothing is published.
+3. **Test:** `... -e bundle_id=<id> -e promote_to=test`; check the test endpoints.
+4. **Roll out:** `... -e promote_to=prod`, then per region `... -e promote_to=prod -e site=sms1` etc.
+5. SMS pull within 30 minutes; relays pull in their transfer window at their sync limit; endpoints update
+   from their relay (Defender every 4 hours, ClamAV via freshclam, Wazuh vulnerability feed on Global).
+
+Check progress anywhere with `edrctl repo status --root /srv/edr-repo`. Undo with
+`edrctl repo rollback --channel prod [--site smsN]` on Global; tiers follow on their next sync.
+
+## 11. Bandwidth
+
+Each location's cap, telemetry level, event rate and transfer window come from the deployment plan
+([section 3](#3-configuring-the-deployment)); `docs/deployment-plan.md` shows the planned use of every cap.
+Background and figures: [bandwidth.md](bandwidth.md).
+
+**Watching a link** (on the relay):
+
+```sh
+tc -s class show dev <wan-if>      # class 1:10 = alerts/control, 1:30 = updates; 'overlimits' = cap reached
+journalctl -u edr-sync              # update transfers, skips outside the window
+```
+
+On an SMS, `tc -s class show dev <wan-if>` shows one class per location served.
+
+**If a location is congested** (alerts arrive late, agents show as disconnected and reconnect): first check
+the plan (`edrctl plan check`) with the real endpoint count; then lower `telemetry` or `eps` for that
+location, or raise `cap_kbps`; render and re-run the relay and SMS playbooks. A one-off planning check
+without editing the plan: `edrctl bandwidth budget --link-kbps 64 --cap-kbps 16 --endpoints 20 --level minimal`.
+
+## 12. Reports, audit and health
+
+| Need | How |
+|---|---|
+| Agents by status and SMS, outdated and stale agents | `edrctl report fleet --api https://<global>:55000 --ca .pki/root-ca.pem --target-version 4.14.12 --stale-days 3` (exit code 1 if any) |
+| Machines with no EDR agent | `edrctl report unmanaged --api ... --inventory ad-computers.csv` |
+| Planned capacity and budgets | `docs/deployment-plan.md` (regenerated by `edrctl plan render`) |
+| Specification compliance | `docs/compliance-matrix.md` |
+| Scheduled PDF/CSV reports | dashboard → Reporting / Explore → Reporting |
+| Who imported, promoted, rolled back or rejected an update | `edrctl audit verify /srv/edr-repo/audit.log` (detects any tampering), `edrctl audit export ... > audit.csv` |
+| Who did what in the console | dashboard → Security → Audit logs (OpenSearch audit log) |
+| Platform health | dashboard → Server management → Status / Cluster; `/var/ossec/bin/cluster_control -l` on Global |
+
+## 13. Troubleshooting
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| New endpoints at a new location fail to enroll ("Unable to verify server certificate" in the agent's `ossec.log`) | The SMS enrollment certificate does not yet name the new relay | Re-issue enrollment certificates ([3.3](#33-common-changes)) |
+| Endpoint enrolls but stays "never connected" | Relay tunnel down, or the relay cannot reach its SMS on 11514-11515/18000 | On the relay: `systemctl status haproxy`, `journalctl -u haproxy`; firewall between relay and SMS |
+| SMS log: `Agent key already in use` repeating | The endpoint reconnected while its old connection was still open, typically after a congested link | Clears by itself within about a minute; if frequent, the location is over budget: [section 11](#11-bandwidth) |
+| Alerts from one location arrive late | Cap reached (`overlimits` growing on class 1:10) | Lower telemetry/eps or raise the cap ([11](#11-bandwidth)) |
+| Endpoint cannot download updates from the relay (HTTP 403/404) | Request from outside the location LAN, or no bundle published yet | Check `lan` in the plan; `edrctl repo status` on the relay |
+| `edrctl sync` prints `skipped: outside transfer window` | Normal outside the window | Wait, or run with `--force` |
+| `edrctl sync` exits 2 with `hash mismatch` / `BAD signature` | The upstream copy is damaged or was tampered with; it was rejected and moved to `rejected/` | Check the upstream tier; the previous bundle stays published. Investigate the audit log. |
+| `edrctl repo import` rejected a bundle | Wrong signing key, damaged media, or a delta whose base bundle is missing | `edrctl audit export` shows the reason; import the full archive |
+| `edrctl plan check` refuses the plan | See [3.2](#32-what-the-planner-checks) | |
+| CI fails "Deployment plan ... match it" | A generated file was edited by hand, or render was not re-run | Run `edrctl plan render` and commit the result |
+| Dashboard shows no data from an SMS | Filebeat on the SMS cannot reach the indexer | On the SMS: `filebeat test output`; certificates in `/etc/filebeat/certs` |
+| Hunt results do not appear as alerts | Forwarder on the SMS stopped | `systemctl status velociraptor-forwarder`; `/var/log/edr/velociraptor-events.json` growing |
+| Defender signatures old on a Windows endpoint | Scheduled task cannot reach the relay | `C:\ProgramData\EDR\defender-update.log`; task `EDR-DefenderUpdate` |
+
+Logs: endpoints `C:\Program Files (x86)\ossec-agent\ossec.log` / `/var/ossec/logs/ossec.log`; SMS and
+Global `/var/ossec/logs/ossec.log` and `cluster.log`; relay `journalctl -u haproxy -u nginx -u edr-sync`.
+
+## 14. Reference
+
+### Detection rules of this system
+
+| Rule | Level | Detection | Automatic action |
+|---|---|---|---|
+| 100001 | 10 | EDR self-test event received end to end | - |
+| 100100 | 12 | Defender: malware detected | - |
+| 100101 | 13 | Defender: ransomware detected | isolate |
+| 100102 | 12 | Defender: real-time or behaviour protection disabled (tampering) | - |
+| 100103 | 10 | Defender: configuration changed | - |
+| 100104 | 10 | Defender: attack surface reduction rule fired | - |
+| 100105 | 12 | Defender: controlled folder access blocked a write | - |
+| 100106 | 7 | Defender: signature update failed | - |
+| 100150 | 12 | ClamAV: malware found (Linux, FreeBSD) | quarantine |
+| 100200 | 13 | IOC: process started from a known-malicious file | isolate |
+| 100201 | 12 | IOC: connection to a known-malicious IP | - |
+| 100202 | 12 | IOC: DNS lookup of a known-malicious domain | - |
+| 100203 | 13 | IOC: known-malicious file written | quarantine |
+| 100300 | 13 | Ransomware behaviour: 25+ files modified in 60 s | isolate |
+| 100301 | 12 | Ransomware preparation: shadow copies or recovery deleted | isolate |
+| 100400 | 10 | Brute force: repeated failed logons | - |
+| 100401 | 12 | Lateral movement: remote execution service installed (PsExec and similar) | - |
+| 100402 | 13 | Credential access: LSASS memory read | isolate |
+| 100403 | 10 | Lateral movement: shell spawned by WMI | - |
+| 100500 | 8 | Device control: new external device connected | - |
+| 100501 | 8 | Device control: USB mass-storage device connected | - |
+| 100600 | 10 | Tamper: EDR agent stopped | - |
+| 100700 / 100701 | 10 / 8 | Response: endpoint isolated / released | - |
+| 100702 | 10 | Response: file quarantined or process killed | - |
+| 100703 | 12 | Response action failed | - |
+| 100800 / 100801 | 3 / 12 | Velociraptor: hunt completed / detection in a hunt | - |
+| 100900 / 100901 | 3 / 12 | Falco: container event / critical container event | - |
+
+Wazuh's own rules (thousands, including Sysmon, Windows Security and Linux detections) also apply; the
+rules above refine them where both match.
+
+### Ports
+
+| From | To | Port | Purpose |
+|---|---|---|---|
+| Endpoint | Relay | 1514, 1515 | Wazuh events, enrollment |
+| Endpoint | Relay | 8000 | Velociraptor |
+| Endpoint | Relay | 8080 | Updates (HTTP, files verified against the signed manifest) |
+| Relay | SMS | 11514, 11515, 18000 | Encrypted tunnel (mutual TLS) |
+| Relay / SMS | SMS / Global | 22 | Update pull (SSH, read-only) |
+| SMS | Global | 1516 | Wazuh cluster |
+| SMS, Global | Indexer | 9200 | Alerts |
+| Analysts | Global | 443, 55000 | Dashboard, API |
+| Analysts | SMS | 8889 | Velociraptor GUI |
+
+### Scheduled jobs
+
+| Where | Unit | When | Does |
+|---|---|---|---|
+| SMS, relay | `edr-sync.timer` | every 30 min | `edrctl sync` from the tier above (relays only inside their window) |
+| Global, SMS, relay | `edr-repo-gc.timer` | daily | `edrctl repo gc --keep 3` |
+| SMS, relay | `edr-shaper.service` | at boot | applies the traffic shaper |
+| every server | backup timer | 01:30 | configuration backup to `/var/backups/edr` |
+| Global | snapshot | 02:00 | indexer snapshot to the DR repository |
+
+### Exit codes of edrctl
+
+0 success · 1 the command found something that needs action (over budget, outdated or unmanaged endpoints)
+· 2 error (invalid plan, verification failure, bad input). See [edrctl-reference.md](edrctl-reference.md).

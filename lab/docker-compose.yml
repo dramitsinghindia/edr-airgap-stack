@@ -4,7 +4,7 @@
 #   wan   10.20.0.0/24  "WAN": SMS tunnel endpoints, regional Velociraptor, SMS repo, relay uplink
 #   loc1  10.30.0.0/24  location LAN, internal (no route out): relay + endpoints only
 #
-# The relay's uplink is shaped to EDR_CAP_KBPS (default 32 kbit/s) with the same HTB script
+# The relay's uplink is shaped to EDR_CAP_KBPS (planned from lab/deployment.yml by run-e2e.sh; default 32 kbit/s) with the same HTB script
 # that edrctl renders for production relays.
 x-manager: &manager
   image: wazuh/wazuh-manager:${WAZUH_VERSION:-4.14.12}

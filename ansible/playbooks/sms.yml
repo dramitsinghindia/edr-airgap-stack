@@ -3,10 +3,20 @@
   hosts: sms
   become: true
   serial: 1          # one region at a time
-  roles: [common, edr_repo, wazuh_manager, haproxy_tunnel, velociraptor_server, backup]
+  # Tags let one part be re-applied, e.g. --tags wazuh_manager after re-issuing enrollment
+  # certificates, or --tags shaper after a location's cap changed (docs/user-manual.md, 3.3).
+  roles:
+    - { role: common, tags: [common] }
+    - { role: edr_repo, tags: [edr_repo] }
+    - { role: wazuh_manager, tags: [wazuh_manager] }
+    - { role: haproxy_tunnel, tags: [haproxy_tunnel] }
+    - { role: velociraptor_server, tags: [velociraptor] }
+    - { role: backup, tags: [backup] }
   tasks:
     - name: Shaper towards this SMS's locations
       ansible.builtin.include_role:
         name: shaper
+        apply: { tags: [shaper] }
       vars:
         shaper_mode: sms
+      tags: [shaper]

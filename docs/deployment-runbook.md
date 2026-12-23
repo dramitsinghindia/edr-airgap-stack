@@ -5,19 +5,24 @@ clone of this repository, Ansible, and the first full bundle.
 
 ## 0. Prerequisites
 
-* VMs per [architecture.md#sizing](architecture.md#sizing): 3 indexers, Global, DR, 5 SMS (RHEL 9 or Ubuntu 24.04),
-  one relay per location (any Linux host or 2 vCPU VM). Internal DNS optional; IPs work.
+* VMs as listed in the plan report `docs/deployment-plan.md` (step 1 produces it): indexer nodes, Global, DR if
+  planned, one VM per SMS (RHEL 9 or Ubuntu 24.04), one relay per location (any Linux host or 2 vCPU VM).
+  Internal DNS optional; IPs work.
 * An internal OS package mirror (Satellite / apt mirror) for base packages (chrony, haproxy, nginx, rsync, clamav).
 * Internal NTP servers.
 * Firewall openings per [architecture.md#ports](architecture.md#ports).
 * The purchaser's bundle-signing public key (`.pki/edr-signing.gpg`), see [offline-updates.md](offline-updates.md).
 
-## 1. Inventory and secrets
+## 1. Plan, inventory and secrets
 
-1. Fill `ansible/inventories/production/hosts.yml` from the location register: one entry per relay with `location`,
-   `parent_sms`, `standby_sms`, `link_kbps`, `edr_cap_kbps` (start at 25% of the link: 16 kbps on 64 kbps links).
-2. `cp group_vars/all/vault.example.yml group_vars/all/vault.yml`, fill, `ansible-vault encrypt group_vars/all/vault.yml`.
-3. Check each location's budget: `edrctl bandwidth budget --link-kbps 64 --cap-kbps 16 --endpoints 14 --level minimal`.
+1. Describe the estate in `deployment/deployment.yml` (addresses of Global, DR, indexers and every SMS; bandwidth
+   defaults; retention) and the location register in `deployment/locations.csv` (name, relay, LAN, link speed,
+   endpoints per location). See [user-manual.md, chapter 3](user-manual.md#3-configuring-the-deployment).
+2. `edrctl plan check deployment/deployment.yml` until it reports `plan OK`.
+3. `edrctl plan render deployment/deployment.yml --inventory ansible/inventories/production --policies policies --report docs/deployment-plan.md`
+   writes the inventory, one policy per location and the sizing report. Review `git diff`.
+4. Hand-managed hosts (Linux endpoints deployed by Ansible) go in `ansible/inventories/production/endpoints.yml`.
+5. `cp group_vars/all/vault.example.yml group_vars/all/vault.yml`, fill, `ansible-vault encrypt group_vars/all/vault.yml`.
 
 ## 2. PKI
 
