@@ -9,16 +9,23 @@ from lab import Api, alerts, indexer_search, run, sh, wait, wait_alert
 
 def test_selftest_event_reaches_sms_and_global_index():
     marker = uuid.uuid4().hex
+    seen = {}
 
     def write_and_find():
         # The agent restarts once when its group configuration arrives, and logcollector resumes at
         # the end of the file, so a line written during that restart is never read: write it again.
+        # Labels from the group configuration reach the manager after that restart, so an early alert
+        # may arrive without them; keep writing until a labelled one arrives (asset tagging, spec 8.x).
         sh("agent1", f"echo \"$(date '+%b %d %H:%M:%S') agent1 edr: edr-selftest: marker={marker}\" >> /var/log/edr-selftest.log")
         time.sleep(10)
-        # the alert must carry the group labels from the centralized configuration (asset tagging)
-        return next((a for a in alerts("sms1", marker) if a.get("rule", {}).get("id") == "100001"
-                     and "loc01-lowbw" in json.dumps(a["agent"].get("labels", {}))), None)
-    a = wait(write_and_find, 300, 5, what=f"labelled alert 100001 for marker {marker} on sms1")
+        found = [a for a in alerts("sms1", marker) if a.get("rule", {}).get("id") == "100001"]
+        if found:
+            seen["alert"] = found[-1]
+        return next((a for a in found if "loc01-lowbw" in json.dumps(a["agent"].get("labels", {}))), None)
+    try:
+        a = wait(write_and_find, 600, 5, what=f"labelled alert 100001 for marker {marker} on sms1")
+    except AssertionError as exc:
+        raise AssertionError(f"{exc}; last unlabelled alert: {json.dumps(seen.get('alert'))[:600]}") from None
     assert a["agent"]["name"] == "agent1"
     wait(lambda: indexer_search(marker) > 0, 300, what="alert in the Global indexer")
 

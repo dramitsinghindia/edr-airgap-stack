@@ -132,7 +132,7 @@ DATA = {
  "6.13": (G, "No DLP actions.", "docs/gaps.md"),
  "7.1": (M, "Sysmon (process, file, registry, network, DNS, image load), Security/PowerShell logs; Linux auditd; macOS unified log; FreeBSD auth logs.", "configs/sysmon; configs/auditd"),
  "7.2": (P, "Alerts kept 400 days in the indexer. Raw telemetry is archived on each SMS only when wazuh_archives is enabled; storage for 90/180 days must be sized accordingly.", "ansible group_vars (telemetry_retention_days)"),
- "7.3": (M, "Every custom rule carries MITRE IDs; built-in Wazuh rules are mapped; dashboard MITRE view.", E2E + "test_03 (logtest checks)"),
+ "7.3": (M, "Every custom rule carries MITRE IDs; built-in Wazuh rules are mapped; dashboard MITRE view.", E2E + "test_03 (logtest and Windows queue-injection checks)"),
  "7.4": (P, "Frequency/correlation rules and per-agent grouping; process tree and timeline on demand in Velociraptor. No automatic incident object.", "-"),
  "7.5": (G, "No offline file-reputation database.", "-"),
  "7.6": (M, "Velociraptor VQL (saved and scheduled hunts) over live endpoints; dashboard/DQL search over alerts and archives.", E2E + "test_05_velociraptor.py"),
