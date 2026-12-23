@@ -15,11 +15,11 @@ def test_selftest_event_reaches_sms_and_global_index():
         # the end of the file, so a line written during that restart is never read: write it again.
         sh("agent1", f"echo \"$(date '+%b %d %H:%M:%S') agent1 edr: edr-selftest: marker={marker}\" >> /var/log/edr-selftest.log")
         time.sleep(10)
-        return next((a for a in alerts("sms1", marker) if a.get("rule", {}).get("id") == "100001"), None)
-    a = wait(write_and_find, 300, 5, what=f"alert 100001 for marker {marker} on sms1")
+        # the alert must carry the group labels from the centralized configuration (asset tagging)
+        return next((a for a in alerts("sms1", marker) if a.get("rule", {}).get("id") == "100001"
+                     and "loc01-lowbw" in json.dumps(a["agent"].get("labels", {}))), None)
+    a = wait(write_and_find, 300, 5, what=f"labelled alert 100001 for marker {marker} on sms1")
     assert a["agent"]["name"] == "agent1"
-    labels = a["agent"].get("labels", {})
-    assert labels.get("edr", {}).get("group") == "loc01-lowbw" or "loc01-lowbw" in json.dumps(labels), labels
     wait(lambda: indexer_search(marker) > 0, 300, what="alert in the Global indexer")
 
 
@@ -72,12 +72,20 @@ def _evt(marker, provider, event_id, level, channel, data):
 
 
 DEFENDER = ("Microsoft-Windows-Windows Defender", "Microsoft-Windows-Windows Defender/Operational")
+SYSMON = ("Microsoft-Windows-Sysmon", "Microsoft-Windows-Sysmon/Operational")
 WINDOWS_CASES = [
     ((DEFENDER[0], 1116, 3, DEFENDER[1], {"Threat Name": "Ransom:Win32/Test", "Category Name": "Ransomware",
                                            "Severity Name": "Severe", "Path": "file:_C:\\x.exe"}), "100101"),
     ((DEFENDER[0], 5001, 4, DEFENDER[1], {}), "100102"),
     (("Service Control Manager", 7045, 4, "System",
       {"Service Name": "PSEXESVC", "Image Path": "C:\\Windows\\PSEXESVC.exe"}), "100401"),
+    # Sysmon event 1: Wazuh ships 87 detection rules for this event; ours must still win
+    ((SYSMON[0], 1, 4, SYSMON[1], {"Image": "C:\\Windows\\System32\\vssadmin.exe",
+                                   "CommandLine": "vssadmin.exe Delete Shadows /All /Quiet",
+                                   "ParentImage": "C:\\Users\\u\\x.exe", "User": "LAB\\u", "IntegrityLevel": "High",
+                                   "Hashes": "SHA256=0000000000000000000000000000000000000000000000000000000000000000"}), "100301"),
+    ((SYSMON[0], 10, 4, SYSMON[1], {"SourceImage": "C:\\Users\\u\\dump.exe",
+                                    "TargetImage": "C:\\Windows\\system32\\lsass.exe", "GrantedAccess": "0x1010"}), "100402"),
 ]
 
 # wazuh-logtest only runs the plain-log decoders, so Windows events are injected into analysisd's
@@ -89,7 +97,7 @@ _INJECT = ("import socket,sys;s=socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM);
 @pytest.mark.parametrize("args,rule", WINDOWS_CASES, ids=[c[1] for c in WINDOWS_CASES])
 def test_windows_rules(args, rule):
     marker = f"pc-{uuid.uuid4().hex[:12]}"
-    msg = "f:EventChannel:" + json.dumps(_evt(marker, *args), separators=(",", ":"))
+    msg = "f:[999] (win-lab) any->EventChannel:" + json.dumps(_evt(marker, *args), separators=(",", ":"))
     run("sms1", ["/var/ossec/framework/python/bin/python3", "-c", _INJECT], stdin=msg)
     a = wait_alert("sms1", marker, timeout=120)
     assert a["rule"]["id"] == rule, json.dumps(a)[:1500]

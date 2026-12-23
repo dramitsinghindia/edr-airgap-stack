@@ -29,7 +29,10 @@ def test_tunnel_rejects_client_without_certificate():
                              "-cert /lab/pki/relay-loc01.pem -key /lab/pki/relay-loc01-key.pem -verify_return_error "
                              "-brief 2>&1", check=False).stdout
     assert "TLSv1.3" in with_cert and "alert" not in with_cert.lower(), with_cert
-    assert "certificate required" in no_cert.lower() or "alert number 116" in no_cert.lower(), no_cert
+    low = no_cert.lower()
+    # OpenSSL 3.2+ prints the alert; 3.0 (Debian 12) reports the server closing the connection
+    assert ("certificate required" in low or "alert number 116" in low
+            or ("connection closed by server" in low and "rc=0" not in low)), no_cert
 
 
 def test_tunnel_refuses_weak_tls():

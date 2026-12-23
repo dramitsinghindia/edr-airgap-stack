@@ -8,6 +8,8 @@ server {
     autoindex off;
     disable_symlinks off;
     server_tokens off;
+    # payload mtimes are content-derived (edrctl bundle.content_mtime): only an exact match may answer 304
+    if_modified_since exact;
 
     location = /healthz { access_log off; return 200 "ok\n"; }
 

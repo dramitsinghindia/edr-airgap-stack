@@ -12,6 +12,7 @@ if [ ! -s "$CFG" ]; then
 \"API\":{\"bind_address\":\"127.0.0.1\",\"bind_port\":8001},\
 \"GUI\":{\"bind_address\":\"127.0.0.1\",\"bind_port\":8889},\
 \"Datastore\":{\"implementation\":\"FileBaseDataStore\",\"location\":\"/data\",\"filestore_directory\":\"/data\"},\
+\"Defaults\":{\"disable_inventory_service_external_access\":true},\
 \"Logging\":{\"output_directory\":\"/data/logs\",\"separate_logs_per_component\":true}}" > "$CFG"
   velociraptor --config "$CFG" config client > /velo/client.config.yaml.tmp
   mv /velo/client.config.yaml.tmp /velo/client.config.yaml

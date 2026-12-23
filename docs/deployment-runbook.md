@@ -25,7 +25,9 @@ clone of this repository, Ansible, and the first full bundle.
 cd ansible && ansible-playbook playbooks/pki.yml
 ```
 
-Creates `.pki/` (root CA, indexer, admin, dashboard, every Wazuh node, every relay, SSH sync key). Keep `.pki/` on
+Creates `.pki/` (root CA, indexer, admin, dashboard, every Wazuh node, every relay, SSH sync key) and, per SMS, an
+enrollment certificate that names the relays it serves. Agents check that certificate against the relay address they
+dial, so **after adding relays, delete `.pki/<sms>-enroll.pem` and re-run `pki.yml` and `sms.yml --tags wazuh_manager`**. Keep `.pki/` on
 encrypted storage; it is never committed. To use the purchaser's CA, place its `root-ca.pem` / `root-ca-key.pem`
 there first.
 

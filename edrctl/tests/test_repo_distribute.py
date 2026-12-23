@@ -156,3 +156,24 @@ def test_audit_tamper_detected(tmp_path):
         audit.verify(log)
     del lines[2]
     assert "n" in audit.export_csv(tmp_path / "audit.log")
+
+
+@needs_rsync
+def test_redownloaded_identical_file_is_hard_linked(tmp_path, keys, src_files):
+    # staging downloads every file again for each bundle; identical content must still be linked, not resent
+    g, relay = mkrepo(tmp_path, "global", keys), mkrepo(tmp_path, "relay", keys)
+    q = dict(rsh=None, log=lambda *_: None)
+    for n in (1, 2):
+        f = src_files / "clamav" / "main.cvd"
+        data = f.read_bytes()
+        f.unlink()
+        f.write_bytes(data)                      # same content, new file, new mtime
+        os.utime(f, (time.time() + n * 100, time.time() + n * 100))
+        g.import_archive(make_archive(tmp_path, keys, src_files, f"edr-{n}"))
+        g.promote(f"edr-{n}", "test")
+        g.promote(f"edr-{n}", "prod")
+        distribute.sync(relay, str(g.root), **q)
+    a, b = (relay.root / f"bundles/edr-{n}/payload/clamav/main.cvd" for n in (1, 2))
+    assert os.stat(a).st_ino == os.stat(b).st_ino
+    assert os.stat(a).st_mtime == bundle.content_mtime(bundle.load_manifest(relay.root / "bundles/edr-1")
+                                                        ["files"]["payload/clamav/main.cvd"]["sha256"])

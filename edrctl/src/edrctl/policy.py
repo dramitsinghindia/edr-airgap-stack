@@ -21,12 +21,17 @@ import yaml
 from .errors import PolicyError
 
 LEVELS = ("minimal", "standard", "full")
+# After an agent restart, inventory and FIM state are re-synchronised. Unbounded, that burst fills a
+# 16 kbit/s share for minutes and delays alerts behind it, so it is rate-limited by level.
+SYNC_EPS = {"minimal": 1, "standard": 5, "full": 10}
 
 SCHEMA: dict[str, tuple[type, object]] = {
     # key: (type, default)
     "telemetry.level": (str, "standard"),
     "agent.eps": (int, 100),
     "agent.queue_size": (int, 20000),
+    # state synchronisation (inventory, FIM database) messages per second; 0 = by telemetry level
+    "sync.max_eps": (int, 0),
     "fim.frequency_seconds": (int, 43200),
     "fim.realtime": (list, []),
     "fim.scheduled": (list, []),
@@ -133,6 +138,8 @@ def _localfile(fmt: str, location: str) -> str:
 def render_agent_conf(group: str, eff: dict) -> str:
     s = eff["settings"]
     lvl = s["telemetry.level"]
+    sync_eps = s["sync.max_eps"] or SYNC_EPS[lvl]
+    sync = f"    <synchronization>\n      <max_eps>{sync_eps}</max_eps>\n    </synchronization>\n"
     labels = "".join(f'      <label key="{escape(str(k))}">{escape(str(v))}</label>\n' for k, v in sorted(s["labels"].items()))
     rt = "".join(f'      <directories realtime="yes" whodata="yes" check_all="yes">{escape(p)}</directories>\n'
                  for p in s["fim.realtime"])
@@ -143,12 +150,13 @@ def render_agent_conf(group: str, eff: dict) -> str:
         f"  <labels>\n      <label key=\"edr.group\">{escape(group)}</label>\n"
         f"      <label key=\"edr.region\">{escape(eff['region'])}</label>\n"
         f"      <label key=\"edr.telemetry\">{lvl}</label>\n{labels}  </labels>\n"
-        f"  <syscheck>\n    <frequency>{s['fim.frequency_seconds']}</frequency>\n{rt}{sch}  </syscheck>\n"
+        f"  <syscheck>\n    <frequency>{s['fim.frequency_seconds']}</frequency>\n    <max_eps>{s['agent.eps']}</max_eps>\n"
+        f"{sync}{rt}{sch}  </syscheck>\n"
         f"  <rootcheck>\n    <frequency>{s['rootcheck.frequency_seconds']}</frequency>\n  </rootcheck>\n"
         f"  <wodle name=\"syscollector\">\n    <disabled>no</disabled>\n    <interval>{s['inventory.interval']}</interval>\n"
         f"    <scan_on_start>yes</scan_on_start>\n    <packages>yes</packages>\n    <os>yes</os>\n"
         f"    <hotfixes>yes</hotfixes>\n    <ports all=\"no\">yes</ports>\n    <processes>{'yes' if lvl != 'minimal' else 'no'}</processes>\n"
-        f"  </wodle>\n"
+        f"{sync}  </wodle>\n"
         f"  <sca>\n    <enabled>yes</enabled>\n    <scan_on_start>yes</scan_on_start>\n    <interval>{s['sca.interval']}</interval>\n  </sca>\n"
     )
     win = (_localfile_win("Security", WIN_SECURITY[lvl])

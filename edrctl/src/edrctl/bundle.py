@@ -118,6 +118,24 @@ def list_payload(bundle: Path) -> dict:
     return files
 
 
+def content_mtime(sha256: str) -> int:
+    """A modification time derived from the content (2001-2009).
+
+    Vendor files are downloaded again for every bundle, so identical content would otherwise get a new
+    mtime each day: rsync --link-dest then refuses to hard-link it against the previous bundle (more WAN
+    use and disk). A fixed mtime for all files would make nginx ETags collide; a content-derived one
+    gives identical files identical times and different files different ones.
+    """
+    return 1_000_000_000 + int(sha256[:7], 16)
+
+
+def _normalise_mtimes(bundle: Path, files: dict) -> dict:
+    for rel, info in files.items():
+        t = content_mtime(info["sha256"])
+        os.utime(bundle / rel, (t, t))
+    return files
+
+
 def write_manifest(bundle: Path, bundle_id: str, components: dict, base: str | None = None) -> dict:
     if not ID_RE.match(bundle_id):
         raise EdrError(f"bad bundle id {bundle_id!r}")
@@ -127,7 +145,7 @@ def write_manifest(bundle: Path, bundle_id: str, components: dict, base: str | N
         "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "base": base,
         "components": components,
-        "files": list_payload(bundle),
+        "files": _normalise_mtimes(bundle, list_payload(bundle)),
     }
     (bundle / MANIFEST).write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
     return manifest

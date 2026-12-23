@@ -63,6 +63,8 @@
       GUI: { bind_address: "{{ ansible_host }}", bind_port: 8889 }
       API: { bind_address: 127.0.0.1, bind_port: 8001 }
       Datastore: { implementation: FileBaseDataStore, location: /var/lib/velociraptor, filestore_directory: /var/lib/velociraptor }
+      # air gap: never fetch third-party tools from the internet; they come in the signed bundle
+      Defaults: { disable_inventory_service_external_access: true }
   when: not velo_cfg.stat.exists
   changed_when: true
 

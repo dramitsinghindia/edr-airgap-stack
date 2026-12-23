@@ -137,3 +137,16 @@ def test_shaper_applies_in_kernel():
             assert "rate 16Kbit" in out
     finally:
         subprocess.run(["ip", "netns", "del", ns], check=False)
+
+
+def test_state_sync_is_rate_limited_by_level(pdir, tmp_path):
+    # after a restart, inventory and FIM re-sync must not flood a low-bandwidth link (found in the e2e lab)
+    eff = policy.render(pdir, tmp_path / "out")
+    root = ET.fromstring("<root>" + (tmp_path / "out/loc01-lowbw/agent.conf").read_text() + "</root>")
+    assert root.find("agent_config/wodle[@name='syscollector']/synchronization/max_eps").text == "1"
+    assert root.find("agent_config/syscheck/synchronization/max_eps").text == "1"
+    assert root.find("agent_config/syscheck/max_eps").text == "50"
+    std = dict(eff["loc01-lowbw"], settings=dict(eff["loc01-lowbw"]["settings"], **{"telemetry.level": "standard"}))
+    assert "<max_eps>5</max_eps>" in policy.render_agent_conf("x", std)
+    std["settings"]["sync.max_eps"] = 3
+    assert "<max_eps>3</max_eps>" in policy.render_agent_conf("x", std)

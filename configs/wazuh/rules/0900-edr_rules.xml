@@ -14,9 +14,12 @@
     <group>edr_selftest,</group>
   </rule>
 
+  <!-- Windows rules hang below Wazuh's own rule families (if_group), not below the channel rules:
+       the built-in leaf rules (e.g. 62123, 61138, the 92xxx Sysmon detections) are matched first,
+       and a child of the matching rule always takes precedence. Verified in lab/tests/test_03. -->
   <!-- ===================== Microsoft Defender Antivirus (Windows NGAV) ===================== -->
   <rule id="100100" level="12">
-    <if_sid>60005</if_sid>
+    <if_group>windows_defender</if_group>
     <field name="win.system.eventID">^1116$|^1117$</field>
     <description>Defender: malware $(win.eventdata.threatName) detected on $(win.eventdata.path)</description>
     <mitre><id>T1204</id></mitre>
@@ -30,35 +33,35 @@
     <group>edr_malware,edr_auto_isolate,</group>
   </rule>
   <rule id="100102" level="12">
-    <if_sid>60005</if_sid>
+    <if_group>windows_defender</if_group>
     <field name="win.system.eventID">^5001$|^5010$|^5012$</field>
     <description>Defender: real-time or behaviour protection was disabled (possible tampering)</description>
     <mitre><id>T1562.001</id></mitre>
     <group>edr_tamper,</group>
   </rule>
   <rule id="100103" level="10">
-    <if_sid>60005</if_sid>
+    <if_group>windows_defender</if_group>
     <field name="win.system.eventID">^5007$</field>
     <description>Defender: configuration changed</description>
     <mitre><id>T1562.001</id></mitre>
     <group>edr_tamper,</group>
   </rule>
   <rule id="100104" level="10">
-    <if_sid>60005</if_sid>
+    <if_group>windows_defender</if_group>
     <field name="win.system.eventID">^1121$|^1122$</field>
     <description>Defender: attack surface reduction rule fired ($(win.eventdata.iD))</description>
     <mitre><id>T1059</id></mitre>
     <group>edr_exploit,</group>
   </rule>
   <rule id="100105" level="12">
-    <if_sid>60005</if_sid>
+    <if_group>windows_defender</if_group>
     <field name="win.system.eventID">^1123$|^1124$</field>
     <description>Defender: controlled folder access blocked $(win.eventdata.processName) writing protected files</description>
     <mitre><id>T1486</id></mitre>
     <group>edr_ransomware,</group>
   </rule>
   <rule id="100106" level="7">
-    <if_sid>60005</if_sid>
+    <if_group>windows_defender</if_group>
     <field name="win.system.eventID">^2001$|^2003$|^2006$</field>
     <description>Defender: security intelligence update failed - check the relay update share</description>
     <group>edr_health,</group>
@@ -74,14 +77,14 @@
 
   <!-- ===================== IOC lists (STIX/OpenIOC/CSV via edrctl ioc import) ===================== -->
   <rule id="100200" level="13">
-    <if_sid>61603</if_sid>
+    <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
     <list field="win.eventdata.hashes" lookup="match_key">etc/lists/edr-ioc-sha256</list>
     <description>IOC: process started from a known-malicious file (SHA-256 match)</description>
     <mitre><id>T1204.002</id></mitre>
     <group>edr_ioc,edr_auto_isolate,</group>
   </rule>
   <rule id="100201" level="12">
-    <if_sid>61605</if_sid>
+    <if_group>sysmon_event3</if_group>
     <list field="win.eventdata.destinationIp" lookup="match_key">etc/lists/edr-ioc-ip</list>
     <description>IOC: connection to known-malicious IP $(win.eventdata.destinationIp)</description>
     <mitre><id>T1071</id></mitre>
@@ -111,7 +114,7 @@
     <group>edr_ransomware,edr_auto_isolate,</group>
   </rule>
   <rule id="100301" level="12">
-    <if_group>sysmon_event1</if_group>
+    <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
     <field name="win.eventdata.commandLine" type="pcre2">(?i)vssadmin(\.exe)?\s+delete\s+shadows|wmic(\.exe)?\s+shadowcopy\s+delete|wbadmin(\.exe)?\s+delete\s+catalog|bcdedit(\.exe)?.+recoveryenabled\s+no</field>
     <description>Ransomware preparation: shadow copies or recovery being deleted</description>
     <mitre><id>T1490</id></mitre>
@@ -127,7 +130,7 @@
     <group>edr_lateral,</group>
   </rule>
   <rule id="100401" level="12">
-    <if_sid>60002</if_sid>
+    <if_group>windows_system</if_group>
     <field name="win.system.eventID">^7045$</field>
     <field name="win.eventdata.serviceName" type="pcre2">(?i)^(PSEXESVC|PAExec|RemCom|csexec)</field>
     <description>Lateral movement: remote execution service $(win.eventdata.serviceName) installed</description>
@@ -143,7 +146,7 @@
     <group>edr_credential,edr_auto_isolate,</group>
   </rule>
   <rule id="100403" level="10">
-    <if_group>sysmon_event1</if_group>
+    <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
     <field name="win.eventdata.parentImage" type="pcre2">(?i)\\wmiprvse\.exe$</field>
     <field name="win.eventdata.image" type="pcre2">(?i)\\(cmd|powershell|pwsh)\.exe$</field>
     <description>Lateral movement: shell spawned by WMI ($(win.eventdata.commandLine))</description>
