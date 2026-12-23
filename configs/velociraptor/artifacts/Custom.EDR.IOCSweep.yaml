@@ -1,0 +1,48 @@
+name: Custom.EDR.IOCSweep
+description: |
+  Live IOC sweep (spec 7.7, 7.8): files on disk by SHA-256, running processes by image hash,
+  and network connections by remote IP. IOCs come as CSV (Type,Value) - the same CSV that
+  `edrctl ioc import` produces from STIX 2.x / OpenIOC / CSV feeds. Runs entirely on the
+  endpoint; only matches travel back over the WAN (spec 2.20).
+type: CLIENT
+parameters:
+  - name: IOCs
+    type: csv
+    default: |
+      Type,Value
+  - name: Globs
+    description: Comma-separated glob list to hash
+    default: "/home/**,/root/**,/tmp/**,/var/tmp/**,/opt/**,/srv/**,C:\\Users\\**,C:\\ProgramData\\**,C:\\Windows\\Temp\\**"
+  - name: MaxSize
+    type: int
+    default: "104857600"
+precondition: SELECT * FROM info()
+sources:
+  - name: Files
+    query: |
+      LET Sha <= SELECT lowcase(string=Value) AS v FROM IOCs WHERE Type =~ "(?i)^sha256$"
+      LET ShaSet <= Sha.v
+      SELECT OSPath, Size, Mtime, Hash.SHA256 AS SHA256
+      FROM foreach(row={
+          SELECT OSPath, Size, Mtime, hash(path=OSPath, hashselect="SHA256") AS Hash
+          FROM glob(globs=split(string=Globs, sep=","))
+          WHERE NOT IsDir AND Size > 0 AND Size < MaxSize
+      })
+      WHERE Hash.SHA256 IN ShaSet
+  - name: Processes
+    query: |
+      LET Sha <= SELECT lowcase(string=Value) AS v FROM IOCs WHERE Type =~ "(?i)^sha256$"
+      LET ShaSet <= Sha.v
+      SELECT Pid, Name, Exe, CommandLine, Hash.SHA256 AS SHA256
+      FROM foreach(row={
+          SELECT Pid, Name, Exe, CommandLine, hash(path=Exe, hashselect="SHA256") AS Hash
+          FROM pslist() WHERE Exe
+      })
+      WHERE Hash.SHA256 IN ShaSet
+  - name: Connections
+    query: |
+      LET Ips <= SELECT Value AS v FROM IOCs WHERE Type =~ "(?i)^(ip|ipv4|ipv4-addr)$"
+      LET IpSet <= Ips.v
+      SELECT Pid, Laddr.IP AS LocalIP, Raddr.IP AS RemoteIP, Raddr.Port AS RemotePort, Status
+      FROM netstat()
+      WHERE Raddr.IP IN IpSet

@@ -1,0 +1,112 @@
+#!/bin/sh
+# Wazuh active response for Linux / FreeBSD / macOS (spec 5.10, 5.11, 7.10):
+#   extra_args "quarantine" -> move the file named in the alert into the encrypted quarantine
+#   extra_args "kill"       -> kill the process named in the alert (pid or image path)
+# Manual use:
+#   edr-response quarantine <path>     edr-response kill <pid|path>
+#   edr-response restore <id>          edr-response list
+# Quarantined files are AES-256 encrypted with a per-host key (root-only) and kept for
+# EDR_QUARANTINE_DAYS days (default 90), then purged by `edr-response purge`.
+set -u
+PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/sbin:/usr/local/bin
+OSSEC=${EDR_OSSEC_DIR:-/var/ossec}
+[ -d "$OSSEC" ] || OSSEC=/Library/Ossec
+LOG="$OSSEC/logs/active-responses.log"
+QDIR=${EDR_QUARANTINE_DIR:-$OSSEC/quarantine}
+KEY="$QDIR/.key"
+DAYS=${EDR_QUARANTINE_DAYS:-90}
+
+log() { printf '%s edr-response: %s\n' "$(date '+%Y/%m/%d %H:%M:%S')" "$*" >> "$LOG"; }
+
+json_get() { # json_get <key> : first string value of "key" in $INPUT
+  if command -v python3 >/dev/null 2>&1; then
+    printf '%s' "$INPUT" | python3 -c '
+import json, sys
+key = sys.argv[1]
+def walk(o):
+    if isinstance(o, dict):
+        for k, v in o.items():
+            if k == key and isinstance(v, str):
+                return v
+            r = walk(v)
+            if r: return r
+    elif isinstance(o, list):
+        for v in o:
+            r = walk(v)
+            if r: return r
+try: print(walk(json.loads(sys.stdin.read())) or "")
+except Exception: print("")' "$1"
+  else
+    printf '%s' "$INPUT" | sed -n "s/.*\"$1\":\"\\([^\"]*\\)\".*/\\1/p" | head -n1
+  fi
+}
+
+sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
+
+ensure_qdir() {
+  umask 077
+  mkdir -p "$QDIR" && chmod 700 "$QDIR"
+  [ -s "$KEY" ] || openssl rand -hex 32 > "$KEY"
+  chmod 600 "$KEY"
+}
+
+quarantine() {
+  f=$1
+  [ -f "$f" ] || { log "action=quarantine status=failed reason=not-a-file path=$f"; return 1; }
+  ensure_qdir
+  id=$(sha256 "$f")
+  if openssl enc -aes-256-cbc -pbkdf2 -salt -pass "file:$KEY" -in "$f" -out "$QDIR/$id.q"; then
+    printf '{"id":"%s","path":"%s","ts":"%s","size":%s}\n' "$id" "$f" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(wc -c < "$f" | tr -d ' ')" > "$QDIR/$id.json"
+    rm -f "$f"
+    log "action=quarantine status=ok id=$id path=$f"
+  else
+    rm -f "$QDIR/$id.q"
+    log "action=quarantine status=failed reason=encrypt path=$f"
+    return 1
+  fi
+}
+
+restore() {
+  id=$1
+  meta="$QDIR/$id.json"
+  [ -f "$meta" ] || { echo "no such quarantine id"; return 1; }
+  dest=$(sed -n 's/.*"path":"\([^"]*\)".*/\1/p' "$meta")
+  openssl enc -d -aes-256-cbc -pbkdf2 -pass "file:$KEY" -in "$QDIR/$id.q" -out "$dest" &&
+    rm -f "$QDIR/$id.q" "$meta" && log "action=restore status=ok id=$id path=$dest"
+}
+
+kill_target() {
+  t=$1
+  case "$t" in
+    ''|*[!0-9]*) pids=$(pgrep -f -- "$t" 2>/dev/null) ;;
+    *) pids=$t ;;
+  esac
+  [ -n "$pids" ] || { log "action=kill status=failed reason=no-process target=$t"; return 1; }
+  # shellcheck disable=SC2086
+  kill -9 $pids && log "action=kill status=ok target=$t pids=$(echo $pids | tr ' ' ',')"
+}
+
+if [ $# -ge 1 ]; then
+  case "$1" in
+    quarantine) quarantine "$2" ;;
+    restore) restore "$2" ;;
+    kill) kill_target "$2" ;;
+    list) cat "$QDIR"/*.json 2>/dev/null ;;
+    purge) find "$QDIR" -name '*.q' -mtime +"$DAYS" -exec sh -c 'rm -f "$1" "${1%.q}.json"' _ {} \; ;;
+    *) echo "usage: $0 quarantine <path> | restore <id> | kill <pid|path> | list | purge"; exit 2 ;;
+  esac
+  exit $?
+fi
+
+read -r INPUT || INPUT=""
+case "$INPUT" in
+  *'"quarantine"'*)
+    path=$(json_get path)
+    [ -n "$path" ] || path=$(json_get full_log | sed -n 's/^\([^:]*\): .* FOUND$/\1/p')
+    quarantine "$path" ;;
+  *'"kill"'*)
+    target=$(json_get processId)
+    [ -n "$target" ] || target=$(json_get image)
+    kill_target "$target" ;;
+  *) log "action=unknown status=failed"; exit 1 ;;
+esac

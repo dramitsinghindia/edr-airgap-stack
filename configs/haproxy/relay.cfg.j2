@@ -1,0 +1,50 @@
+# HAProxy on a location relay (spec 2.3, 2.4, 2.10, 2.26, 2.27, 4.10).
+# Endpoints at the location connect to this relay on the LAN; the relay carries their traffic
+# to the regional SMS inside a mutually authenticated TLS 1.2/1.3 tunnel. This makes the relay
+# the single egress point for EDR traffic, where tc enforces the location cap (edrctl shaper).
+# Payloads are already compressed end to end (Wazuh zlib, Velociraptor gzip, rsync -z).
+global
+    log stdout format raw local0 info
+    maxconn 4096
+    ssl-default-server-ciphersuites TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256
+    ssl-default-server-ciphers ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305
+    ssl-default-server-options ssl-min-ver TLSv1.2 no-tls-tickets
+
+defaults
+    mode tcp
+    log global
+    option tcplog
+    option redispatch
+    retries 3
+    timeout connect 15s
+    # agents keep long-lived connections; keep-alives every notify_time keep them open
+    timeout client 2h
+    timeout server 2h
+
+# Passive health checks only (observe): an active TLS check every few seconds would itself
+# use a noticeable share of a 64 kbps link. Failed connections mark a server down.
+{% set srv_opts = "ssl verify required ca-file " ~ tls_ca ~ " crt " ~ tls_cert ~ " check inter 30m fastinter 60s downinter 2m observe layer4 error-limit 3 on-error mark-down" %}
+
+frontend wazuh_agents
+    bind {{ relay_listen_address | default('0.0.0.0') }}:1514
+    default_backend sms_wazuh
+backend sms_wazuh
+{% for s in sms_upstreams %}
+    server {{ s.name }} {{ s.address }}:11514 {{ srv_opts }} sni str({{ s.tls_name | default(s.name) }}){{ ' backup' if not loop.first else '' }}
+{% endfor %}
+
+frontend wazuh_enrollment
+    bind {{ relay_listen_address | default('0.0.0.0') }}:1515
+    default_backend sms_enrollment
+backend sms_enrollment
+{% for s in sms_upstreams %}
+    server {{ s.name }} {{ s.address }}:11515 {{ srv_opts }} sni str({{ s.tls_name | default(s.name) }}){{ ' backup' if not loop.first else '' }}
+{% endfor %}
+
+frontend velociraptor_clients
+    bind {{ relay_listen_address | default('0.0.0.0') }}:8000
+    default_backend sms_velociraptor
+backend sms_velociraptor
+{% for s in sms_upstreams %}
+    server {{ s.name }} {{ s.address }}:18000 {{ srv_opts }} sni str({{ s.tls_name | default(s.name) }}){{ ' backup' if not loop.first else '' }}
+{% endfor %}

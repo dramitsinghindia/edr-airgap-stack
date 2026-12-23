@@ -1,0 +1,121 @@
+<!--
+  Sysmon configuration for the EDR stack (spec 7.1). Install: sysmon64 -accepteula -i sysmonconfig-edr.xml
+  HashAlgorithms is SHA256 only, so the hashes field reads "SHA256=<HEX>" and matches the
+  edr-ioc-sha256 CDB list keys written by `edrctl ioc import` (Wazuh rule 100200).
+  Volume is controlled per Wazuh group by the telemetry level (edrctl policy), which filters
+  event IDs at collection; this file decides what Sysmon records locally.
+-->
+<Sysmon schemaversion="4.90">
+  <HashAlgorithms>SHA256</HashAlgorithms>
+  <CheckRevocation>False</CheckRevocation>
+  <DnsLookup>False</DnsLookup>
+  <ArchiveDirectory>EDRSysmonArchive</ArchiveDirectory>
+  <EventFiltering>
+    <!-- 1: process creation (all) -->
+    <RuleGroup name="proc" groupRelation="or">
+      <ProcessCreate onmatch="exclude">
+        <Image condition="is">C:\Windows\System32\conhost.exe</Image>
+      </ProcessCreate>
+    </RuleGroup>
+    <!-- 2: file creation time changed (timestomping) -->
+    <RuleGroup name="timestomp" groupRelation="or">
+      <FileCreateTime onmatch="include">
+        <TargetFilename condition="begin with">C:\Users\</TargetFilename>
+        <TargetFilename condition="begin with">C:\ProgramData\</TargetFilename>
+      </FileCreateTime>
+    </RuleGroup>
+    <!-- 3: network connections, excluding common system noise -->
+    <RuleGroup name="net" groupRelation="or">
+      <NetworkConnect onmatch="exclude">
+        <Image condition="is">C:\Program Files (x86)\ossec-agent\wazuh-agent.exe</Image>
+        <Image condition="is">C:\Program Files\Velociraptor\Velociraptor.exe</Image>
+        <DestinationIp condition="is">127.0.0.1</DestinationIp>
+      </NetworkConnect>
+    </RuleGroup>
+    <!-- 5: process terminated -->
+    <RuleGroup name="term" groupRelation="or">
+      <ProcessTerminate onmatch="include">
+        <Image condition="begin with">C:\Users\</Image>
+      </ProcessTerminate>
+    </RuleGroup>
+    <!-- 6: driver loaded (all) -->
+    <RuleGroup name="driver" groupRelation="or">
+      <DriverLoad onmatch="exclude" />
+    </RuleGroup>
+    <!-- 7: image load: unsigned or from user-writable paths only -->
+    <RuleGroup name="imageload" groupRelation="or">
+      <ImageLoad onmatch="include">
+        <Signed condition="is">false</Signed>
+        <ImageLoaded condition="begin with">C:\Users\</ImageLoaded>
+        <ImageLoaded condition="begin with">C:\ProgramData\</ImageLoaded>
+        <ImageLoaded condition="begin with">C:\Windows\Temp\</ImageLoaded>
+      </ImageLoad>
+    </RuleGroup>
+    <!-- 8: remote thread creation (injection) -->
+    <RuleGroup name="crt" groupRelation="or">
+      <CreateRemoteThread onmatch="exclude" />
+    </RuleGroup>
+    <!-- 10: process access - LSASS and other sensitive targets -->
+    <RuleGroup name="access" groupRelation="or">
+      <ProcessAccess onmatch="include">
+        <TargetImage condition="end with">\lsass.exe</TargetImage>
+        <TargetImage condition="end with">\winlogon.exe</TargetImage>
+        <CallTrace condition="contains">UNKNOWN</CallTrace>
+      </ProcessAccess>
+    </RuleGroup>
+    <!-- 11: file create - executables and scripts in risky places, startup folders -->
+    <RuleGroup name="filecreate" groupRelation="or">
+      <FileCreate onmatch="include">
+        <TargetFilename condition="contains">\Start Menu\Programs\Startup\</TargetFilename>
+        <TargetFilename condition="end with">.exe</TargetFilename>
+        <TargetFilename condition="end with">.dll</TargetFilename>
+        <TargetFilename condition="end with">.ps1</TargetFilename>
+        <TargetFilename condition="end with">.vbs</TargetFilename>
+        <TargetFilename condition="end with">.js</TargetFilename>
+        <TargetFilename condition="end with">.hta</TargetFilename>
+        <TargetFilename condition="end with">.lnk</TargetFilename>
+        <TargetFilename condition="end with">.scr</TargetFilename>
+      </FileCreate>
+    </RuleGroup>
+    <!-- 12/13/14: registry persistence locations -->
+    <RuleGroup name="registry" groupRelation="or">
+      <RegistryEvent onmatch="include">
+        <TargetObject condition="contains">\CurrentVersion\Run</TargetObject>
+        <TargetObject condition="contains">\CurrentVersion\Policies\Explorer\Run</TargetObject>
+        <TargetObject condition="contains">\Services\</TargetObject>
+        <TargetObject condition="contains">\Winlogon\</TargetObject>
+        <TargetObject condition="contains">\Image File Execution Options\</TargetObject>
+        <TargetObject condition="contains">\Windows Defender\</TargetObject>
+        <TargetObject condition="contains">\Environment\UserInitMprLogonScript</TargetObject>
+      </RegistryEvent>
+    </RuleGroup>
+    <!-- 15: alternate data streams with executable content -->
+    <RuleGroup name="ads" groupRelation="or">
+      <FileCreateStreamHash onmatch="include">
+        <TargetFilename condition="end with">.exe</TargetFilename>
+        <TargetFilename condition="end with">.ps1</TargetFilename>
+      </FileCreateStreamHash>
+    </RuleGroup>
+    <!-- 17/18: named pipes (Cobalt Strike-style defaults) -->
+    <RuleGroup name="pipes" groupRelation="or">
+      <PipeEvent onmatch="include">
+        <PipeName condition="begin with">\msagent_</PipeName>
+        <PipeName condition="begin with">\MSSE-</PipeName>
+        <PipeName condition="begin with">\postex_</PipeName>
+        <PipeName condition="begin with">\status_</PipeName>
+      </PipeEvent>
+    </RuleGroup>
+    <!-- 19/20/21: WMI persistence (all) -->
+    <RuleGroup name="wmi" groupRelation="or">
+      <WmiEvent onmatch="exclude" />
+    </RuleGroup>
+    <!-- 22: DNS queries (all; the network is air-gapped, so lookups are rare and telling) -->
+    <RuleGroup name="dns" groupRelation="or">
+      <DnsQuery onmatch="exclude" />
+    </RuleGroup>
+    <!-- 25: process tampering (hollowing, herpaderping) -->
+    <RuleGroup name="tamper" groupRelation="or">
+      <ProcessTampering onmatch="exclude" />
+    </RuleGroup>
+  </EventFiltering>
+</Sysmon>

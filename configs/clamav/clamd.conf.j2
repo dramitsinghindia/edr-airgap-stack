@@ -1,0 +1,31 @@
+# clamd for Linux / FreeBSD endpoints (spec 4.13, 5.1, 5.8, 5.9).
+LocalSocket /run/clamav/clamd.ctl
+LocalSocketMode 660
+User clamav
+LogFile /var/log/clamav/clamd.log
+LogTime yes
+LogSyslog no
+ExtendedDetectionInfo yes
+DatabaseDirectory /var/lib/clamav
+# Archive and packer scanning to a bounded depth (spec 5.8)
+ScanArchive yes
+MaxRecursion {{ clamav_max_recursion | default(12) }}
+MaxFiles 20000
+MaxScanSize 400M
+MaxFileSize 100M
+ScanPE yes
+ScanELF yes
+ScanOLE2 yes
+ScanPDF yes
+ScanHTML yes
+Bytecode yes
+DetectPUA {{ 'yes' if clamav_detect_pua | default(true) else 'no' }}
+HeuristicAlerts yes
+# Real-time (on-access) scanning, Linux only, via clamonacc (fanotify). Removable media mount points included (spec 5.9).
+{% for p in clamav_onaccess_paths | default(['/home', '/tmp', '/var/tmp', '/srv', '/media', '/run/media', '/mnt']) %}
+OnAccessIncludePath {{ p }}
+{% endfor %}
+OnAccessExcludeUname clamav
+OnAccessExcludeRootUID no
+OnAccessPrevention {{ 'yes' if clamav_onaccess_prevention | default(true) else 'no' }}
+OnAccessExtraScanning yes

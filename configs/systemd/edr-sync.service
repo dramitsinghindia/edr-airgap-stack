@@ -1,0 +1,21 @@
+[Unit]
+Description=EDR content sync from the upstream tier (edrctl sync)
+Documentation=file:///opt/edr/docs/offline-updates.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/edr/sync.env
+# EDR_UPSTREAM, EDR_SITE, EDR_BWLIMIT_KBPS, EDR_WINDOW are set per tier by Ansible
+ExecStart=/bin/sh -c 'exec /opt/edr/venv/bin/edrctl sync --root /srv/edr-repo --upstream "$EDR_UPSTREAM" $${EDR_SITE:+--site $EDR_SITE} $${EDR_BWLIMIT_KBPS:+--bwlimit-kbps $EDR_BWLIMIT_KBPS} $${EDR_WINDOW:+--window $EDR_WINDOW}'
+User=edrsync
+Group=edrsync
+Nice=10
+IOSchedulingClass=idle
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/srv/edr-repo
+PrivateTmp=yes
+ProtectHome=read-only
+TimeoutStartSec=12h

@@ -1,0 +1,20 @@
+# Falco overrides for container hosts (spec 4A.11, 4.21). Drop into /etc/falco/config.d/.
+# Rules are delivered in the signed bundle (component "falco-rules"); falcoctl artifact
+# following is disabled because there is no internet.
+json_output: true
+json_include_output_property: true
+json_include_tags_property: true
+stdout_output:
+  enabled: false
+file_output:
+  enabled: true
+  keep_alive: false
+  filename: /var/log/falco/events.json
+syslog_output:
+  enabled: false
+rules_files:
+  - /etc/falco/falco_rules.yaml
+  - /etc/falco/falco_rules.local.yaml
+  - /etc/falco/rules.d
+engine:
+  kind: modern_ebpf

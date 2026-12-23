@@ -1,0 +1,12 @@
+[Unit]
+Description=Apply EDR WAN traffic shaping (HTB caps and priorities)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh /etc/edr/shaper.sh
+
+[Install]
+WantedBy=multi-user.target

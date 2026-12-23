@@ -1,0 +1,28 @@
+## Linux audit rules for the EDR stack (spec 7.1). Install as /etc/audit/rules.d/50-edr.rules
+## Collected by Wazuh only for groups at telemetry level "standard" or "full".
+-b 8192
+-f 1
+## process execution (64- and 32-bit syscalls), excluding the EDR agents themselves
+-a never,exit -F arch=b64 -S execve -F exe=/var/ossec/bin/wazuh-modulesd
+-a always,exit -F arch=b64 -S execve -F key=edr_exec
+-a always,exit -F arch=b32 -S execve -F key=edr_exec
+## kernel module load / unload
+-a always,exit -F arch=b64 -S init_module,finit_module,delete_module -F key=edr_modules
+## privilege and identity files
+-w /etc/sudoers -p wa -k edr_priv
+-w /etc/sudoers.d/ -p wa -k edr_priv
+-w /etc/passwd -p wa -k edr_identity
+-w /etc/shadow -p wa -k edr_identity
+-w /etc/group -p wa -k edr_identity
+## persistence
+-w /etc/crontab -p wa -k edr_persist
+-w /etc/cron.d/ -p wa -k edr_persist
+-w /etc/systemd/system/ -p wa -k edr_persist
+-w /root/.ssh/ -p wa -k edr_persist
+## tampering with the EDR itself (spec 4.5)
+-w /var/ossec/etc/ -p wa -k edr_tamper
+-w /var/ossec/bin/ -p wa -k edr_tamper
+-w /etc/velociraptor/ -p wa -k edr_tamper
+-w /etc/clamav/ -p wa -k edr_tamper
+## ptrace (process injection / credential dumping)
+-a always,exit -F arch=b64 -S ptrace -F key=edr_ptrace

@@ -1,0 +1,12 @@
+# freshclam: signature updates from the location relay only (spec 2.3, 3.12).
+DatabaseDirectory /var/lib/clamav
+UpdateLogFile /var/log/clamav/freshclam.log
+LogTime yes
+DatabaseOwner clamav
+# Private mirror: no DNS TXT lookups, no CDN, no internet.
+PrivateMirror http://{{ relay_address }}:{{ relay_repo_port | default(8080) }}/clamav
+ScriptedUpdates yes
+Checks 6
+ConnectTimeout 30
+ReceiveTimeout 120
+NotifyClamd /etc/clamav/clamd.conf

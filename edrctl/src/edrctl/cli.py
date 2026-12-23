@@ -9,7 +9,7 @@ from pathlib import Path
 
 import yaml
 
-from . import __version__, audit, bandwidth, bundle, distribute, policy, wazuh
+from . import __version__, audit, bandwidth, bundle, distribute, ioc, policy, wazuh
 from .errors import EdrError, WindowClosed
 from .repo import Repo
 
@@ -97,6 +97,13 @@ def cmd_shaper_relay(a):
 def cmd_shaper_sms(a):
     locs = yaml.safe_load(Path(a.locations).read_text())["locations"]
     sys.stdout.write(bandwidth.render_sms(a.iface, locs, a.default_kbps))
+
+
+def cmd_ioc_import(a):
+    allow = set()
+    if a.allowlist:
+        allow = {ln.strip() for ln in Path(a.allowlist).read_text().splitlines() if ln.strip() and not ln.startswith("#")}
+    _print(ioc.build(a.stix or (), a.openioc or (), a.csv or (), a.yara or (), Path(a.out), allow))
 
 
 def cmd_audit_verify(a):
@@ -199,6 +206,16 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--locations", required=True, help="YAML with a 'locations' list: name, relay_ip, cap_kbps")
     s.add_argument("--default-kbps", type=int, default=16)
     s.set_defaults(func=cmd_shaper_sms)
+
+    io = sub.add_parser("ioc").add_subparsers(dest="sub", required=True)
+    s = io.add_parser("import", help="STIX 2.x / OpenIOC / CSV -> Wazuh CDB lists + Velociraptor sweep CSV")
+    s.add_argument("--stix", action="append")
+    s.add_argument("--openioc", action="append")
+    s.add_argument("--csv", action="append")
+    s.add_argument("--yara", action="append")
+    s.add_argument("--allowlist", help="file of values never to block (one per line)")
+    s.add_argument("--out", required=True)
+    s.set_defaults(func=cmd_ioc_import)
 
     au = sub.add_parser("audit").add_subparsers(dest="sub", required=True)
     s = au.add_parser("verify")

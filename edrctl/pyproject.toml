@@ -8,7 +8,7 @@ version = "1.0.0"
 description = "Control plane for the air-gapped EDR stack: signed offline bundles, staged rollout, tiered bandwidth-capped distribution, policy inheritance and audit."
 requires-python = ">=3.9"
 license = { text = "MIT" }
-dependencies = ["PyYAML>=5.4"]
+dependencies = ["PyYAML>=5.4", "defusedxml>=0.7"]
 
 [project.optional-dependencies]
 test = ["pytest>=7"]

@@ -1,0 +1,36 @@
+# HAProxy tunnel endpoint on a Site Management Server (SMS).
+# Terminates the relays' mutually authenticated TLS (client certificate from the internal PKI
+# is mandatory) and hands the streams to the local Wazuh worker and Velociraptor server.
+global
+    log stdout format raw local0 info
+    maxconn 8192
+    ssl-default-bind-ciphersuites TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256
+    ssl-default-bind-ciphers ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305
+    ssl-default-bind-options ssl-min-ver TLSv1.2 no-tls-tickets
+
+defaults
+    mode tcp
+    log global
+    option tcplog
+    timeout connect 10s
+    timeout client 2h
+    timeout server 2h
+
+{% set bind_opts = "ssl crt " ~ tls_cert ~ " ca-file " ~ tls_ca ~ " verify required" %}
+frontend tunnel_wazuh
+    bind {{ tunnel_listen_address | default('0.0.0.0') }}:11514 {{ bind_opts }}
+    default_backend local_wazuh
+backend local_wazuh
+    server remoted {{ wazuh_local_address | default('127.0.0.1') }}:1514
+
+frontend tunnel_enrollment
+    bind {{ tunnel_listen_address | default('0.0.0.0') }}:11515 {{ bind_opts }}
+    default_backend local_authd
+backend local_authd
+    server authd {{ wazuh_local_address | default('127.0.0.1') }}:1515
+
+frontend tunnel_velociraptor
+    bind {{ tunnel_listen_address | default('0.0.0.0') }}:18000 {{ bind_opts }}
+    default_backend local_velociraptor
+backend local_velociraptor
+    server frontend {{ velociraptor_local_address | default('127.0.0.1') }}:8000

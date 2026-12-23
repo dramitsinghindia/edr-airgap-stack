@@ -1,0 +1,229 @@
+<!--
+  EDR stack custom rules (IDs 100000-100999). Every detection carries MITRE ATT&CK IDs (spec 7.3).
+  Groups used by response playbooks (spec 7.12):
+    edr_auto_isolate    -> endpoint isolated automatically (manager active-response block)
+    edr_auto_quarantine -> offending file quarantined automatically
+  Tested by lab/tests/test_rules.py through the Wazuh logtest API.
+-->
+<group name="edr,">
+
+  <!-- ===================== Self-test (acceptance testing, spec 9.14) ===================== -->
+  <rule id="100001" level="10">
+    <match>edr-selftest: marker=</match>
+    <description>EDR self-test event received end to end</description>
+    <group>edr_selftest,</group>
+  </rule>
+
+  <!-- ===================== Microsoft Defender Antivirus (Windows NGAV) ===================== -->
+  <rule id="100100" level="12">
+    <if_sid>60005</if_sid>
+    <field name="win.system.eventID">^1116$|^1117$</field>
+    <description>Defender: malware $(win.eventdata.threat Name) detected on $(win.eventdata.path)</description>
+    <mitre><id>T1204</id></mitre>
+    <group>edr_malware,</group>
+  </rule>
+  <rule id="100101" level="13">
+    <if_sid>100100</if_sid>
+    <field name="win.eventdata.category Name">Ransom|ransom</field>
+    <description>Defender: ransomware $(win.eventdata.threat Name) detected - isolating endpoint</description>
+    <mitre><id>T1486</id></mitre>
+    <group>edr_malware,edr_auto_isolate,</group>
+  </rule>
+  <rule id="100102" level="12">
+    <if_sid>60005</if_sid>
+    <field name="win.system.eventID">^5001$|^5010$|^5012$</field>
+    <description>Defender: real-time or behaviour protection was disabled (possible tampering)</description>
+    <mitre><id>T1562.001</id></mitre>
+    <group>edr_tamper,</group>
+  </rule>
+  <rule id="100103" level="10">
+    <if_sid>60005</if_sid>
+    <field name="win.system.eventID">^5007$</field>
+    <description>Defender: configuration changed</description>
+    <mitre><id>T1562.001</id></mitre>
+    <group>edr_tamper,</group>
+  </rule>
+  <rule id="100104" level="10">
+    <if_sid>60005</if_sid>
+    <field name="win.system.eventID">^1121$|^1122$</field>
+    <description>Defender: attack surface reduction rule fired ($(win.eventdata.iD))</description>
+    <mitre><id>T1059</id></mitre>
+    <group>edr_exploit,</group>
+  </rule>
+  <rule id="100105" level="12">
+    <if_sid>60005</if_sid>
+    <field name="win.system.eventID">^1123$|^1124$</field>
+    <description>Defender: controlled folder access blocked $(win.eventdata.process Name) writing protected files</description>
+    <mitre><id>T1486</id></mitre>
+    <group>edr_ransomware,</group>
+  </rule>
+  <rule id="100106" level="7">
+    <if_sid>60005</if_sid>
+    <field name="win.system.eventID">^2001$|^2003$|^2006$</field>
+    <description>Defender: security intelligence update failed - check the relay update share</description>
+    <group>edr_health,</group>
+  </rule>
+
+  <!-- ===================== ClamAV (Linux, FreeBSD, macOS NGAV) ===================== -->
+  <rule id="100150" level="12">
+    <if_sid>52502</if_sid>
+    <description>ClamAV: malware found - quarantining file</description>
+    <mitre><id>T1204</id></mitre>
+    <group>edr_malware,edr_auto_quarantine,</group>
+  </rule>
+
+  <!-- ===================== IOC lists (STIX/OpenIOC/CSV via edrctl ioc import) ===================== -->
+  <rule id="100200" level="13">
+    <if_sid>61603</if_sid>
+    <list field="win.eventdata.hashes" lookup="match_key">etc/lists/edr-ioc-sha256</list>
+    <description>IOC: process started from a known-malicious file (SHA-256 match)</description>
+    <mitre><id>T1204.002</id></mitre>
+    <group>edr_ioc,edr_auto_isolate,</group>
+  </rule>
+  <rule id="100201" level="12">
+    <if_sid>61605</if_sid>
+    <list field="win.eventdata.destinationIp" lookup="match_key">etc/lists/edr-ioc-ip</list>
+    <description>IOC: connection to known-malicious IP $(win.eventdata.destinationIp)</description>
+    <mitre><id>T1071</id></mitre>
+    <group>edr_ioc,edr_c2,</group>
+  </rule>
+  <rule id="100202" level="12">
+    <if_group>sysmon_event_22</if_group>
+    <list field="win.eventdata.queryName" lookup="match_key">etc/lists/edr-ioc-domain</list>
+    <description>IOC: DNS lookup of known-malicious domain $(win.eventdata.queryName)</description>
+    <mitre><id>T1071.004</id></mitre>
+    <group>edr_ioc,edr_c2,</group>
+  </rule>
+  <rule id="100203" level="13">
+    <if_sid>550,554</if_sid>
+    <list field="syscheck.sha256_after" lookup="match_key">etc/lists/edr-ioc-sha256</list>
+    <description>IOC: known-malicious file written to $(syscheck.path)</description>
+    <mitre><id>T1105</id></mitre>
+    <group>edr_ioc,edr_auto_quarantine,</group>
+  </rule>
+
+  <!-- ===================== Ransomware behaviour (FIM burst) ===================== -->
+  <rule id="100300" level="13" frequency="25" timeframe="60">
+    <if_matched_sid>550</if_matched_sid>
+    <same_location />
+    <description>Ransomware behaviour: 25+ files modified in 60 s - isolating endpoint</description>
+    <mitre><id>T1486</id></mitre>
+    <group>edr_ransomware,edr_auto_isolate,</group>
+  </rule>
+  <rule id="100301" level="12">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)vssadmin(\.exe)?\s+delete\s+shadows|wmic(\.exe)?\s+shadowcopy\s+delete|wbadmin(\.exe)?\s+delete\s+catalog|bcdedit(\.exe)?.+recoveryenabled\s+no</field>
+    <description>Ransomware preparation: shadow copies or recovery being deleted</description>
+    <mitre><id>T1490</id></mitre>
+    <group>edr_ransomware,edr_auto_isolate,</group>
+  </rule>
+
+  <!-- ===================== Lateral movement / credential access ===================== -->
+  <rule id="100400" level="10" frequency="8" timeframe="120">
+    <if_matched_sid>60122</if_matched_sid>
+    <same_field>win.eventdata.ipAddress</same_field>
+    <description>Brute force: repeated failed logons from $(win.eventdata.ipAddress)</description>
+    <mitre><id>T1110</id></mitre>
+    <group>edr_lateral,</group>
+  </rule>
+  <rule id="100401" level="12">
+    <if_sid>60002</if_sid>
+    <field name="win.system.eventID">^7045$</field>
+    <field name="win.eventdata.serviceName" type="pcre2">(?i)^(PSEXESVC|PAExec|RemCom|csexec)</field>
+    <description>Lateral movement: remote execution service $(win.eventdata.serviceName) installed</description>
+    <mitre><id>T1569.002</id><id>T1021.002</id></mitre>
+    <group>edr_lateral,</group>
+  </rule>
+  <rule id="100402" level="13">
+    <if_group>sysmon_event_10</if_group>
+    <field name="win.eventdata.targetImage" type="pcre2">(?i)\\lsass\.exe$</field>
+    <field name="win.eventdata.grantedAccess" type="pcre2">(?i)0x1010|0x1410|0x1438|0x143a|0x1fffff</field>
+    <description>Credential access: $(win.eventdata.sourceImage) read LSASS memory</description>
+    <mitre><id>T1003.001</id></mitre>
+    <group>edr_credential,edr_auto_isolate,</group>
+  </rule>
+  <rule id="100403" level="10">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.parentImage" type="pcre2">(?i)\\wmiprvse\.exe$</field>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\(cmd|powershell|pwsh)\.exe$</field>
+    <description>Lateral movement: shell spawned by WMI ($(win.eventdata.commandLine))</description>
+    <mitre><id>T1047</id></mitre>
+    <group>edr_lateral,</group>
+  </rule>
+
+  <!-- ===================== Device control (spec 6.5, 6.8) ===================== -->
+  <rule id="100500" level="8">
+    <if_sid>60227</if_sid>
+    <description>Device control: new external device connected ($(win.eventdata.deviceDescription))</description>
+    <mitre><id>T1200</id></mitre>
+    <group>edr_device,</group>
+  </rule>
+  <rule id="100501" level="8">
+    <match>USB Mass Storage device detected|usb-storage|umass</match>
+    <description>Device control: USB mass-storage device connected</description>
+    <mitre><id>T1200</id></mitre>
+    <group>edr_device,</group>
+  </rule>
+
+  <!-- ===================== Agent tamper / health (spec 4.5, 4.12) ===================== -->
+  <rule id="100600" level="10">
+    <if_sid>506</if_sid>
+    <description>Tamper: EDR agent stopped on $(agent.name)</description>
+    <mitre><id>T1562.001</id></mitre>
+    <group>edr_tamper,</group>
+  </rule>
+
+  <!-- ===================== Response actions taken (audit) ===================== -->
+  <rule id="100700" level="10">
+    <match>edr-response: action=isolate status=ok</match>
+    <description>Response: endpoint isolated (only relay/SMS path open)</description>
+    <group>edr_response,</group>
+  </rule>
+  <rule id="100701" level="8">
+    <match>edr-response: action=release status=ok</match>
+    <description>Response: endpoint released from isolation</description>
+    <group>edr_response,</group>
+  </rule>
+  <rule id="100702" level="10">
+    <match>edr-response: action=quarantine status=ok|edr-response: action=kill status=ok</match>
+    <description>Response: file quarantined or process killed</description>
+    <group>edr_response,</group>
+  </rule>
+  <rule id="100703" level="12">
+    <match>edr-response: action=\S+ status=failed</match>
+    <description>Response action FAILED - investigate</description>
+    <group>edr_response,</group>
+  </rule>
+
+  <!-- ===================== Velociraptor detections (hunts, YARA, Sigma) ===================== -->
+  <rule id="100800" level="3">
+    <decoded_as>json</decoded_as>
+    <field name="edr_source">^velociraptor$</field>
+    <description>Velociraptor: $(artifact) on $(hostname)</description>
+    <group>edr_velociraptor,</group>
+  </rule>
+  <rule id="100801" level="12">
+    <if_sid>100800</if_sid>
+    <field name="severity">^high$|^critical$</field>
+    <description>Velociraptor: $(severity) detection $(rule) on $(hostname)</description>
+    <mitre><id>T1059</id></mitre>
+    <group>edr_velociraptor,edr_detection,</group>
+  </rule>
+
+  <!-- ===================== Falco (containers / Kubernetes nodes) ===================== -->
+  <rule id="100900" level="3">
+    <decoded_as>json</decoded_as>
+    <field name="priority">^Emergency$|^Alert$|^Critical$|^Error$|^Warning$|^Notice$</field>
+    <field name="rule">\.+</field>
+    <field name="output_fields.evt.time">\.+</field>
+    <description>Falco: $(rule)</description>
+    <group>edr_container,</group>
+  </rule>
+  <rule id="100901" level="12">
+    <if_sid>100900</if_sid>
+    <field name="priority">^Emergency$|^Alert$|^Critical$</field>
+    <description>Falco critical: $(rule) in container $(output_fields.container.name)</description>
+    <mitre><id>T1610</id></mitre>
+    <group>edr_container,edr_detection,</group>
+  </rule>
+</group>

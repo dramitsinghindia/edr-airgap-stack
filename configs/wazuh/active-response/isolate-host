@@ -1,0 +1,119 @@
+#!/bin/sh
+# Wazuh active response: isolate this endpoint, keeping only its relay/SMS path open (spec 7.10).
+# Linux: nftables (iptables fallback). FreeBSD / macOS: pf anchor "edr_isolation".
+#   add                      -> isolate
+#   delete, or extra_args "release" -> release
+# Allowed upstreams = every <address> in ossec.conf plus the Velociraptor server_urls hosts,
+# resolved to IPs at isolation time. Loopback always stays open.
+set -u
+PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/sbin:/usr/local/bin
+OSSEC=${EDR_OSSEC_DIR:-/var/ossec}
+[ -d "$OSSEC" ] || OSSEC=/Library/Ossec
+LOG="$OSSEC/logs/active-responses.log"
+CONF="$OSSEC/etc/ossec.conf"
+VELO_CONF=${EDR_VELO_CONF:-/etc/velociraptor/client.config.yaml}
+STATE="$OSSEC/var/edr-isolation.state"
+
+log() { printf '%s edr-response: %s\n' "$(date '+%Y/%m/%d %H:%M:%S')" "$*" >> "$LOG"; }
+
+read -r INPUT || INPUT=""
+NORM=$(printf '%s' "$INPUT" | tr -d ' \t')          # whitespace-insensitive copy for matching
+COMMAND=$(printf '%s' "$NORM" | grep -o '"command":"[a-z_]*"' | head -n1 | cut -d'"' -f4)   # top-level key comes first
+case "$NORM" in *'"extra_args":['*'"release"'*) COMMAND=delete ;; esac
+[ -n "${1:-}" ] && COMMAND=$1   # manual use: isolate-host add|delete
+
+if [ "$COMMAND" = "add" ] && [ -z "${1:-}" ]; then
+  # Stateful AR handshake: tell execd which key identifies this action, wait for continue/abort.
+  printf '%s\n' '{"version":1,"origin":{"name":"isolate-host","module":"active-response"},"command":"check_keys","parameters":{"keys":["edr-isolation"]}}'
+  read -r REPLY || REPLY=""
+  case "$REPLY" in *'"abort"'*) log "action=isolate status=skipped reason=already-isolated"; exit 0 ;; esac
+fi
+
+upstream_hosts() {
+  sed -n 's:.*<address>\([^<]*\)</address>.*:\1:p' "$CONF" 2>/dev/null
+  [ -r "$VELO_CONF" ] && sed -n 's#.*https://\([^:/]*\).*#\1#p' "$VELO_CONF"
+  # space-separated extra upstreams, split on purpose
+  # shellcheck disable=SC2086
+  [ -n "${EDR_EXTRA_ALLOW:-}" ] && printf "%s\n" $EDR_EXTRA_ALLOW
+}
+
+resolve() {
+  for h in $(upstream_hosts | sort -u); do
+    case "$h" in
+      *[!0-9.]*) if command -v getent >/dev/null 2>&1; then getent ahostsv4 "$h" | awk '{print $1}'
+                 else host "$h" 2>/dev/null | awk '/has address/ {print $4}'; fi ;;
+      *) echo "$h" ;;
+    esac
+  done | sort -u
+}
+
+isolate_linux() {
+  ips=$1
+  if command -v nft >/dev/null 2>&1; then
+    set_elems=$(printf '%s' "$ips" | tr '\n' ',' | sed 's/,$//')
+    nft -f - <<EOF
+table inet edr_isolation
+delete table inet edr_isolation
+table inet edr_isolation {
+  set upstream { type ipv4_addr; elements = { $set_elems } }
+  chain input  { type filter hook input  priority -200; policy drop;
+    iif lo accept; ip saddr @upstream accept; ct state established,related ip saddr @upstream accept; }
+  chain output { type filter hook output priority -200; policy drop;
+    oif lo accept; ip daddr @upstream accept; }
+}
+EOF
+  else
+    iptables -N EDR_ISO_IN 2>/dev/null; iptables -F EDR_ISO_IN
+    iptables -N EDR_ISO_OUT 2>/dev/null; iptables -F EDR_ISO_OUT
+    iptables -A EDR_ISO_IN -i lo -j ACCEPT; iptables -A EDR_ISO_OUT -o lo -j ACCEPT
+    for ip in $ips; do iptables -A EDR_ISO_IN -s "$ip" -j ACCEPT; iptables -A EDR_ISO_OUT -d "$ip" -j ACCEPT; done
+    iptables -A EDR_ISO_IN -j DROP; iptables -A EDR_ISO_OUT -j DROP
+    iptables -C INPUT -j EDR_ISO_IN 2>/dev/null || iptables -I INPUT 1 -j EDR_ISO_IN
+    iptables -C OUTPUT -j EDR_ISO_OUT 2>/dev/null || iptables -I OUTPUT 1 -j EDR_ISO_OUT
+  fi
+}
+
+release_linux() {
+  if command -v nft >/dev/null 2>&1 && nft list table inet edr_isolation >/dev/null 2>&1; then
+    nft delete table inet edr_isolation
+  fi
+  if command -v iptables >/dev/null 2>&1; then
+    iptables -D INPUT -j EDR_ISO_IN 2>/dev/null; iptables -D OUTPUT -j EDR_ISO_OUT 2>/dev/null
+    iptables -F EDR_ISO_IN 2>/dev/null; iptables -X EDR_ISO_IN 2>/dev/null
+    iptables -F EDR_ISO_OUT 2>/dev/null; iptables -X EDR_ISO_OUT 2>/dev/null
+  fi
+  return 0
+}
+
+isolate_pf() {
+  ips=$1
+  table=$(printf '%s' "$ips" | tr '\n' ' ')
+  printf 'table <edr_upstream> persist { %s }\nblock drop all\npass quick on lo0 all\npass quick from <edr_upstream> to any keep state\npass quick from any to <edr_upstream> keep state\n' "$table" \
+    | pfctl -a edr_isolation -f - && pfctl -E >/dev/null 2>&1
+}
+
+release_pf() { pfctl -a edr_isolation -F all >/dev/null 2>&1; return 0; }
+
+OS=$(uname -s)
+case "$COMMAND" in
+  add)
+    IPS=$(resolve)
+    if [ -z "$IPS" ]; then log "action=isolate status=failed reason=no-upstream-address"; exit 1; fi
+    if [ "$OS" = "Linux" ]; then isolate_linux "$IPS"; else isolate_pf "$IPS"; fi
+    rc=$?
+    if [ $rc -eq 0 ]; then
+      printf '%s\n' "$IPS" > "$STATE"
+      log "action=isolate status=ok allowed=$(printf '%s' "$IPS" | tr '\n' ',')"
+    else
+      log "action=isolate status=failed rc=$rc"
+    fi
+    exit $rc ;;
+  delete)
+    if [ "$OS" = "Linux" ]; then release_linux; else release_pf; fi
+    rm -f "$STATE"
+    log "action=release status=ok"
+    exit 0 ;;
+  *)
+    log "action=unknown status=failed command=$COMMAND"
+    exit 1 ;;
+esac

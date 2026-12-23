@@ -1,0 +1,8 @@
+[Unit]
+Description=Remove unreferenced EDR bundles and purge expired quarantine
+
+[Service]
+Type=oneshot
+ExecStart=/opt/edr/venv/bin/edrctl repo gc --root /srv/edr-repo --keep 3
+User=edrsync
+Group=edrsync

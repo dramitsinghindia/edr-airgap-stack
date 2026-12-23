@@ -1,0 +1,25 @@
+# Relay content cache (spec 2.3, 2.5). Serves the verified, published bundle to endpoints on
+# the location LAN only. Everything here was signature-checked by `edrctl sync` before publishing,
+# and vendor payloads keep their own signatures (Microsoft Authenticode, ClamAV .cvd.sign, Wazuh GPG).
+server {
+    listen {{ relay_repo_port | default(8080) }};
+    server_name _;
+    root {{ edr_repo_root | default('/srv/edr-repo') }}/published/prod;
+    autoindex off;
+    disable_symlinks off;
+    server_tokens off;
+
+    location = /healthz { access_log off; return 200 "ok\n"; }
+
+    # ClamAV freshclam private mirror (PrivateMirror http://<relay>:8080/clamav)
+    location /clamav/ { alias {{ edr_repo_root | default('/srv/edr-repo') }}/published/prod/clamav/; }
+
+    location / {
+        limit_except GET HEAD { deny all; }
+{% for net in relay_allowed_networks | default(['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16']) %}
+        allow {{ net }};
+{% endfor %}
+        deny all;
+        try_files $uri =404;
+    }
+}

@@ -1,0 +1,29 @@
+name: Custom.EDR.ForwardToWazuh
+description: |
+  Server event artifact for each regional Velociraptor server. Writes one JSON line per
+  completed collection to a file read by the co-located Wazuh worker (log_format json),
+  so hunt and sweep results appear as alerts in the single Global console (spec 2.6, 7.4).
+  Collections whose artifacts returned rows and match DetectionRegex are marked severity
+  "high" (Wazuh rule 100801, level 12); everything else is "info" (rule 100800, level 3).
+type: SERVER_EVENT
+parameters:
+  - name: OutputFile
+    default: /var/log/edr/velociraptor-events.json
+  - name: DetectionRegex
+    default: "(?i)detection|yara|sigma|ioc|hayabusa|malware"
+sources:
+  - query: |
+      SELECT * FROM write_jsonl(filename=OutputFile, query={
+        SELECT "velociraptor" AS edr_source,
+               "flow_completed" AS type,
+               ClientId AS client_id,
+               client_info(client_id=ClientId).os_info.hostname AS hostname,
+               join(array=Flow.artifacts_with_results, sep=",") AS artifact,
+               if(condition=join(array=Flow.artifacts_with_results, sep=",") =~ DetectionRegex,
+                  then="high", else="info") AS severity,
+               join(array=Flow.artifacts_with_results, sep=",") AS rule,
+               Flow.session_id AS flow_id,
+               Flow.total_collected_rows AS rows,
+               timestamp(epoch=now()).String AS ts
+        FROM watch_monitoring(artifact="System.Flow.Completion")
+      })

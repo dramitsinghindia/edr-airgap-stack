@@ -1,0 +1,277 @@
+<!--
+  Wazuh manager configuration for the air-gapped EDR stack.
+  Rendered by Ansible (roles/wazuh_manager) and by lab/render.py from the same template.
+  Based on the Wazuh 4.14 reference multi-node configuration.
+  Node role: {{ wazuh_node_type }} ({{ wazuh_node_name }})
+-->
+<ossec_config>
+  <global>
+    <jsonout_output>yes</jsonout_output>
+    <alerts_log>yes</alerts_log>
+    <logall>{{ 'yes' if wazuh_archives | default(false) else 'no' }}</logall>
+    <logall_json>{{ 'yes' if wazuh_archives | default(false) else 'no' }}</logall_json>
+    <email_notification>{{ 'yes' if smtp_server | default('') else 'no' }}</email_notification>
+    <smtp_server>{{ smtp_server | default('localhost') }}</smtp_server>
+    <email_from>{{ smtp_from | default('edr@localhost') }}</email_from>
+    <email_to>{{ soc_email | default('soc@localhost') }}</email_to>
+    <email_maxperhour>60</email_maxperhour>
+    <email_log_source>alerts.log</email_log_source>
+    <agents_disconnection_time>{{ agents_disconnection_time | default('10m') }}</agents_disconnection_time>
+    <agents_disconnection_alert_time>{{ agents_disconnection_alert_time | default('1h') }}</agents_disconnection_alert_time>
+    <white_list>127.0.0.1</white_list>
+{% for ip in ar_whitelist | default([]) %}
+    <white_list>{{ ip }}</white_list>
+{% endfor %}
+  </global>
+
+  <alerts>
+    <log_alert_level>3</log_alert_level>
+    <email_alert_level>{{ email_alert_level | default(12) }}</email_alert_level>
+  </alerts>
+
+  <logging>
+    <log_format>plain,json</log_format>
+  </logging>
+
+  <!-- Agents connect through the local TLS tunnel endpoint (HAProxy) on this node. -->
+  <remote>
+    <connection>secure</connection>
+    <port>1514</port>
+    <protocol>tcp</protocol>
+    <queue_size>131072</queue_size>
+  </remote>
+
+  <rootcheck>
+    <disabled>no</disabled>
+    <frequency>43200</frequency>
+    <rootkit_files>etc/rootcheck/rootkit_files.txt</rootkit_files>
+    <rootkit_trojans>etc/rootcheck/rootkit_trojans.txt</rootkit_trojans>
+    <skip_nfs>yes</skip_nfs>
+  </rootcheck>
+
+  <wodle name="syscollector">
+    <disabled>no</disabled>
+    <interval>1h</interval>
+    <scan_on_start>yes</scan_on_start>
+    <hardware>yes</hardware>
+    <os>yes</os>
+    <network>yes</network>
+    <packages>yes</packages>
+    <ports all="no">yes</ports>
+    <processes>yes</processes>
+    <synchronization>
+      <max_eps>10</max_eps>
+    </synchronization>
+  </wodle>
+
+  <sca>
+    <enabled>yes</enabled>
+    <scan_on_start>yes</scan_on_start>
+    <interval>12h</interval>
+    <skip_nfs>yes</skip_nfs>
+  </sca>
+
+  <!-- Vulnerability detection from an offline Wazuh CTI snapshot delivered in the signed bundle (spec 8.11). -->
+  <vulnerability-detection>
+    <enabled>{{ 'yes' if vulnerability_detection | default(true) else 'no' }}</enabled>
+    <index-status>yes</index-status>
+    <feed-update-interval>{{ vuln_feed_update_interval | default('24h') }}</feed-update-interval>
+{% if vuln_offline_url | default('') %}
+    <offline-url>{{ vuln_offline_url }}</offline-url>
+{% endif %}
+  </vulnerability-detection>
+
+  <indexer>
+    <enabled>yes</enabled>
+    <hosts>
+{% for h in indexer_hosts %}
+      <host>{{ h }}</host>
+{% endfor %}
+    </hosts>
+    <ssl>
+      <certificate_authorities>
+        <ca>/etc/ssl/root-ca.pem</ca>
+      </certificate_authorities>
+      <certificate>/etc/ssl/filebeat.pem</certificate>
+      <key>/etc/ssl/filebeat.key</key>
+    </ssl>
+  </indexer>
+
+  <syscheck>
+    <disabled>no</disabled>
+    <frequency>43200</frequency>
+    <scan_on_start>yes</scan_on_start>
+    <alert_new_files>yes</alert_new_files>
+    <directories check_all="yes" realtime="yes">/etc,/usr/bin,/usr/sbin</directories>
+    <directories check_all="yes">/bin,/sbin,/boot</directories>
+    <directories check_all="yes" realtime="yes">/var/ossec/etc/rules,/var/ossec/etc/decoders,/var/ossec/etc/lists</directories>
+    <ignore>/etc/mtab</ignore>
+    <ignore>/etc/adjtime</ignore>
+    <ignore type="sregex">.log$|.swp$</ignore>
+    <skip_nfs>yes</skip_nfs>
+    <skip_dev>yes</skip_dev>
+    <skip_proc>yes</skip_proc>
+    <skip_sys>yes</skip_sys>
+    <process_priority>10</process_priority>
+    <max_eps>100</max_eps>
+    <synchronization>
+      <enabled>yes</enabled>
+      <interval>5m</interval>
+      <max_interval>1h</max_interval>
+      <max_eps>10</max_eps>
+    </synchronization>
+  </syscheck>
+
+  <!-- ===================== Active response (spec 7.10, 7.12, 5.13) ===================== -->
+  <command>
+    <name>isolate-host</name>
+    <executable>isolate-host</executable>
+    <timeout_allowed>yes</timeout_allowed>
+  </command>
+  <command>
+    <name>release-host</name>
+    <executable>isolate-host</executable>
+    <extra_args>release</extra_args>
+    <timeout_allowed>no</timeout_allowed>
+  </command>
+  <command>
+    <name>win-isolate-host</name>
+    <executable>isolate-host.cmd</executable>
+    <timeout_allowed>yes</timeout_allowed>
+  </command>
+  <command>
+    <name>win-release-host</name>
+    <executable>isolate-host.cmd</executable>
+    <extra_args>release</extra_args>
+    <timeout_allowed>no</timeout_allowed>
+  </command>
+  <command>
+    <name>kill-process</name>
+    <executable>edr-response</executable>
+    <extra_args>kill</extra_args>
+    <timeout_allowed>no</timeout_allowed>
+  </command>
+  <command>
+    <name>quarantine-file</name>
+    <executable>edr-response</executable>
+    <extra_args>quarantine</extra_args>
+    <timeout_allowed>no</timeout_allowed>
+  </command>
+  <command>
+    <name>win-edr-response</name>
+    <executable>edr-response.cmd</executable>
+    <timeout_allowed>no</timeout_allowed>
+  </command>
+
+  <!-- Automatic playbook: confirmed ransomware / critical detections isolate the endpoint
+       (only the relay/SMS path stays open). Release with the release-host command. -->
+{% if auto_isolate | default(true) %}
+  <active-response>
+    <disabled>no</disabled>
+    <command>isolate-host</command>
+    <location>local</location>
+    <rules_group>edr_auto_isolate</rules_group>
+    <timeout>{{ auto_isolate_timeout | default(86400) }}</timeout>
+  </active-response>
+  <active-response>
+    <disabled>no</disabled>
+    <command>win-isolate-host</command>
+    <location>local</location>
+    <rules_group>edr_auto_isolate</rules_group>
+    <timeout>{{ auto_isolate_timeout | default(86400) }}</timeout>
+  </active-response>
+  <active-response>
+    <disabled>no</disabled>
+    <command>quarantine-file</command>
+    <location>local</location>
+    <rules_group>edr_auto_quarantine</rules_group>
+  </active-response>
+{% endif %}
+
+{% if wazuh_node_type == 'worker' and velociraptor_events_file | default('') %}
+  <!-- Detections forwarded by this region's Velociraptor server (Custom.EDR.ForwardToWazuh). -->
+  <localfile>
+    <log_format>json</log_format>
+    <location>{{ velociraptor_events_file }}</location>
+    <label key="edr.source">velociraptor</label>
+  </localfile>
+{% endif %}
+  <localfile>
+    <log_format>full_command</log_format>
+    <command>ss -tlpn | tail -n +2 | sort</command>
+    <alias>listening ports</alias>
+    <frequency>3600</frequency>
+  </localfile>
+
+{% if siem_syslog_server | default('') %}
+  <!-- Plain syslog copy of alerts; TLS forwarding to the SIEM is done by rsyslog (roles/siem_forward). -->
+  <syslog_output>
+    <server>127.0.0.1</server>
+    <port>{{ siem_local_relay_port | default(10514) }}</port>
+    <format>json</format>
+    <level>{{ siem_min_level | default(5) }}</level>
+  </syslog_output>
+{% endif %}
+
+  <ruleset>
+    <decoder_dir>ruleset/decoders</decoder_dir>
+    <rule_dir>ruleset/rules</rule_dir>
+    <rule_exclude>0215-policy_rules.xml</rule_exclude>
+    <list>etc/lists/audit-keys</list>
+    <list>etc/lists/security-eventchannel</list>
+    <list>etc/lists/malicious-ioc/malicious-ip</list>
+    <list>etc/lists/malicious-ioc/malicious-domains</list>
+    <list>etc/lists/malicious-ioc/malware-hashes</list>
+    <!-- EDR IOC lists, generated by `edrctl ioc import` and shipped in signed bundles (spec 3.13, 5.7, 7.7) -->
+    <list>etc/lists/edr-ioc-sha256</list>
+    <list>etc/lists/edr-ioc-md5</list>
+    <list>etc/lists/edr-ioc-ip</list>
+    <list>etc/lists/edr-ioc-domain</list>
+    <list>etc/lists/edr-blocked-hashes</list>
+    <decoder_dir>etc/decoders</decoder_dir>
+    <rule_dir>etc/rules</rule_dir>
+  </ruleset>
+
+  <rule_test>
+    <enabled>yes</enabled>
+    <threads>1</threads>
+    <max_sessions>64</max_sessions>
+    <session_timeout>15m</session_timeout>
+  </rule_test>
+
+  <!-- Enrollment (port 1515). Workers forward requests to the master. Password-protected;
+       agents verify the manager certificate (server_ca_path) issued by the internal PKI. -->
+  <auth>
+    <disabled>no</disabled>
+    <port>1515</port>
+    <use_source_ip>no</use_source_ip>
+    <purge>yes</purge>
+    <use_password>{{ 'yes' if enrollment_password | default('') else 'no' }}</use_password>
+    <ciphers>HIGH:!ADH:!EXP:!MD5:!RC4:!3DES:!CAMELLIA:@STRENGTH</ciphers>
+    <ssl_verify_host>no</ssl_verify_host>
+    <ssl_manager_cert>etc/sslmanager.cert</ssl_manager_cert>
+    <ssl_manager_key>etc/sslmanager.key</ssl_manager_key>
+    <ssl_auto_negotiate>no</ssl_auto_negotiate>
+  </auth>
+
+  <cluster>
+    <name>{{ wazuh_cluster_name | default('edr') }}</name>
+    <node_name>{{ wazuh_node_name }}</node_name>
+    <node_type>{{ wazuh_node_type }}</node_type>
+    <key>{{ wazuh_cluster_key }}</key>
+    <port>1516</port>
+    <bind_addr>0.0.0.0</bind_addr>
+    <nodes>
+      <node>{{ wazuh_master_address }}</node>
+    </nodes>
+    <hidden>no</hidden>
+    <disabled>no</disabled>
+  </cluster>
+</ossec_config>
+
+<ossec_config>
+  <localfile>
+    <log_format>syslog</log_format>
+    <location>/var/ossec/logs/active-responses.log</location>
+  </localfile>
+</ossec_config>
