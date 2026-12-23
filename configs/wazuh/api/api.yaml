@@ -1,0 +1,7 @@
+# Wazuh API settings for slow WAN links (applied on Global and every SMS).
+# Console actions on an endpoint (active response, restart, upgrade) go Global -> SMS -> relay ->
+# endpoint and wait for the SMS to confirm delivery. Over a 16-32 kbit/s location link that takes
+# longer than the default 10 s, and the console reports "Timeout executing API request" although the
+# action is carried out. Found by lab/tests/test_04_response.py over the shaped relay link.
+intervals:
+  request_timeout: 60

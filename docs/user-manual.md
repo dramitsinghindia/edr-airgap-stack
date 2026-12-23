@@ -301,6 +301,8 @@ curl --cacert root-ca.pem -H "Authorization: Bearer $TOKEN" -X PUT \
 # Windows endpoints: "!isolate-host.cmd"
 ```
 
+On a 64 kbps location an action can take up to a minute to be confirmed in the console.
+
 **Automatic response.** Alerts in group `edr_auto_isolate` (rules 100101, 100200, 100300, 100301, 100402)
 isolate the endpoint for 24 hours; alerts in `edr_auto_quarantine` (100150, 100203) quarantine the file.
 Release early as above when the endpoint is clean.
@@ -388,6 +390,7 @@ without editing the plan: `edrctl bandwidth budget --link-kbps 64 --cap-kbps 16 
 | New endpoints at a new location fail to enroll ("Unable to verify server certificate" in the agent's `ossec.log`) | The SMS enrollment certificate does not yet name the new relay | Re-issue enrollment certificates ([3.3](#33-common-changes)) |
 | Endpoint enrolls but stays "never connected" | Relay tunnel down, or the relay cannot reach its SMS on 11514-11515/18000 | On the relay: `systemctl status haproxy`, `journalctl -u haproxy`; firewall between relay and SMS |
 | SMS log: `Agent key already in use` repeating | The endpoint reconnected while its old connection was still open, typically after a congested link | Clears by itself within about a minute; if frequent, the location is over budget: [section 11](#11-bandwidth) |
+| Console shows "Timeout executing API request" for an action, but the action happened | The SMS confirms delivery to the endpoint over the slow location link | The API allows 60 s (`configs/wazuh/api/api.yaml`, applied by the Wazuh role); if it still times out, the location link is congested ([11](#11-bandwidth)) |
 | Alerts from one location arrive late | Cap reached (`overlimits` growing on class 1:10) | Lower telemetry/eps or raise the cap ([11](#11-bandwidth)) |
 | Endpoint cannot download updates from the relay (HTTP 403/404) | Request from outside the location LAN, or no bundle published yet | Check `lan` in the plan; `edrctl repo status` on the relay |
 | `edrctl sync` prints `skipped: outside transfer window` | Normal outside the window | Wait, or run with `--force` |

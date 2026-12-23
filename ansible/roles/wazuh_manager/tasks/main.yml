@@ -67,6 +67,17 @@
   no_log: true
   notify: Restart wazuh-manager
 
+- name: API request timeout suited to slow location links (configs/wazuh/api/api.yaml)
+  ansible.builtin.blockinfile:
+    path: /var/ossec/api/configuration/api.yaml
+    create: true
+    owner: wazuh
+    group: wazuh
+    mode: "0660"
+    marker: "# {mark} EDR managed: slow-link settings"
+    block: "{{ lookup('ansible.builtin.file', edr_configs_dir + '/wazuh/api/api.yaml') }}"
+  notify: Restart wazuh-manager
+
 - name: Enrollment (authd) certificate from the internal PKI - agents verify it
   ansible.builtin.copy:
     src: "{{ edr_pki_dir }}/{{ item.src }}"

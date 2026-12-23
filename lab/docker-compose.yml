@@ -66,6 +66,7 @@ services:
       - ./.state/pki/master.pem:/etc/ssl/filebeat.pem:ro
       - ./.state/pki/master-key.pem:/etc/ssl/filebeat.key:ro
       - ./.state/master/ossec.conf:/wazuh-config-mount/etc/ossec.conf:ro
+      - ../configs/wazuh/api/api.yaml:/wazuh-config-mount/api/configuration/api.yaml:ro
       - ./.state/authd.pass:/wazuh-config-mount/etc/authd.pass:ro
       - ./.state/pki/master.pem:/wazuh-config-mount/etc/sslmanager.cert:ro
       - ./.state/pki/master-key.pem:/wazuh-config-mount/etc/sslmanager.key:ro
@@ -89,6 +90,7 @@ services:
       - ./.state/pki/sms1.pem:/etc/ssl/filebeat.pem:ro
       - ./.state/pki/sms1-key.pem:/etc/ssl/filebeat.key:ro
       - ./.state/sms1/ossec.conf:/wazuh-config-mount/etc/ossec.conf:ro
+      - ../configs/wazuh/api/api.yaml:/wazuh-config-mount/api/configuration/api.yaml:ro
       - ./.state/authd.pass:/wazuh-config-mount/etc/authd.pass:ro
       - ./.state/pki/sms1-enroll.pem:/wazuh-config-mount/etc/sslmanager.cert:ro
       - ./.state/pki/sms1-enroll-key.pem:/wazuh-config-mount/etc/sslmanager.key:ro
@@ -113,6 +115,7 @@ services:
       - ./.state/pki/sms2.pem:/etc/ssl/filebeat.pem:ro
       - ./.state/pki/sms2-key.pem:/etc/ssl/filebeat.key:ro
       - ./.state/sms2/ossec.conf:/wazuh-config-mount/etc/ossec.conf:ro
+      - ../configs/wazuh/api/api.yaml:/wazuh-config-mount/api/configuration/api.yaml:ro
       - ./.state/authd.pass:/wazuh-config-mount/etc/authd.pass:ro
       - ./.state/pki/sms2-enroll.pem:/wazuh-config-mount/etc/sslmanager.cert:ro
       - ./.state/pki/sms2-enroll-key.pem:/wazuh-config-mount/etc/sslmanager.key:ro
