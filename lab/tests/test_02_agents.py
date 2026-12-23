@@ -1,5 +1,5 @@
 """Endpoints enrol through the relay tunnel, land on their region's SMS and get group policy."""
-from lab import Api, sh, wait
+from lab import STATE, Api, sh, wait
 
 
 def _active(name):
@@ -20,10 +20,14 @@ def test_agent_connects_to_relay_only():
 
 
 def test_group_policy_applied():
+    # the agent must hold exactly the configuration rendered from policies/ (edrctl policy render)
+    want = "".join((STATE / "shared/loc01-lowbw/agent.conf").read_text().split())
+
     def synced():
-        return sh("agent1", "grep -c 'events_per_second>50<' /var/ossec/etc/shared/agent.conf", check=False).stdout.strip() == "1"
+        return "".join(sh("agent1", "cat /var/ossec/etc/shared/agent.conf", check=False).stdout.split()) == want
     wait(synced, 600, what="group agent.conf on agent1")
     conf = sh("agent1", "cat /var/ossec/etc/shared/agent.conf").stdout
+    assert "<events_per_second>5</events_per_second>" in conf
     assert 'key="edr.telemetry">minimal<' in conf and 'key="site">loc01<' in conf
 
 

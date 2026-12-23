@@ -17,6 +17,15 @@ The relay's HTB shaper ([`edrctl shaper render-relay`](../edrctl/src/edrctl/band
 control (Wazuh, Velociraptor; highest priority), interactive, and bulk (rsync). Bulk can only borrow what control
 is not using, so content sync never delays alerts.
 
+## Bursts after a restart
+
+When an agent restarts (new group configuration, upgrade, reboot) it re-synchronises its software inventory and FIM
+database with the manager. Unbounded, the first lab runs showed this burst filling a 32 kbit/s location for several
+minutes. Alerts waited behind it, and agents gave up and reconnected (`Agent key already in use` on the SMS). The policy
+renderer therefore caps state sync by telemetry level (`sync.max_eps`: 1 / 5 / 10 messages per second for minimal /
+standard / full) and ties FIM's event rate to `agent.eps`. On 64 kbps locations, `agent.eps: 5` with
+`agent.queue_size: 50000` keeps bursts in the endpoint's local buffer rather than in the WAN queue.
+
 ## Planning a location
 
 ```console
