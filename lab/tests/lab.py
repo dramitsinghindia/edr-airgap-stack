@@ -74,7 +74,7 @@ class Api:
             raise AssertionError(f"{method} {path} -> {exc.code}: {exc.read().decode()[:500]}") from exc
 
     def agents(self) -> list[dict]:
-        res = self.call("GET", "/agents", {"select": "id,name,status,node_name,group,version,labels", "limit": 500})
+        res = self.call("GET", "/agents", {"select": "id,name,status,node_name,group,version,ip", "limit": 500})
         return [a for a in res["data"]["affected_items"] if a["id"] != "000"]
 
     def agent(self, name: str) -> dict | None:

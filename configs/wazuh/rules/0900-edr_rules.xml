@@ -18,14 +18,14 @@
   <rule id="100100" level="12">
     <if_sid>60005</if_sid>
     <field name="win.system.eventID">^1116$|^1117$</field>
-    <description>Defender: malware $(win.eventdata.threat Name) detected on $(win.eventdata.path)</description>
+    <description>Defender: malware $(win.eventdata.threatName) detected on $(win.eventdata.path)</description>
     <mitre><id>T1204</id></mitre>
     <group>edr_malware,</group>
   </rule>
   <rule id="100101" level="13">
     <if_sid>100100</if_sid>
-    <field name="win.eventdata.category Name">Ransom|ransom</field>
-    <description>Defender: ransomware $(win.eventdata.threat Name) detected - isolating endpoint</description>
+    <field name="win.eventdata.categoryName">Ransom|ransom</field>
+    <description>Defender: ransomware $(win.eventdata.threatName) detected - isolating endpoint</description>
     <mitre><id>T1486</id></mitre>
     <group>edr_malware,edr_auto_isolate,</group>
   </rule>
@@ -53,7 +53,7 @@
   <rule id="100105" level="12">
     <if_sid>60005</if_sid>
     <field name="win.system.eventID">^1123$|^1124$</field>
-    <description>Defender: controlled folder access blocked $(win.eventdata.process Name) writing protected files</description>
+    <description>Defender: controlled folder access blocked $(win.eventdata.processName) writing protected files</description>
     <mitre><id>T1486</id></mitre>
     <group>edr_ransomware,</group>
   </rule>
@@ -190,7 +190,7 @@
     <group>edr_response,</group>
   </rule>
   <rule id="100703" level="12">
-    <match>edr-response: action=\S+ status=failed</match>
+    <match type="pcre2">edr-response: action=\S+ status=failed</match>
     <description>Response action FAILED - investigate</description>
     <group>edr_response,</group>
   </rule>

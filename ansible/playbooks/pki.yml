@@ -29,6 +29,21 @@
       args: { creates: "{{ pki }}/{{ hostvars[item].wazuh_node_name }}.pem" }
       loop: "{{ groups['global'] + groups['sms'] }}"
 
+    # Agents check the enrollment certificate against the address they dial, which is their
+    # location relay. Each SMS's enrollment certificate therefore names every relay it serves,
+    # as primary or standby. Re-issue (delete <node>-enroll.pem) after adding relays.
+    - name: SMS enrollment certificates naming the relays they serve
+      vars:
+        served: >-
+          {{ groups['relays'] | map('extract', hostvars)
+             | selectattr('parent_sms', 'equalto', item) | list
+             + groups['relays'] | map('extract', hostvars)
+             | selectattr('standby_sms', 'defined') | selectattr('standby_sms', 'equalto', item) | list }}
+        sans: "{{ (['IP:' ~ hostvars[item].ansible_host, 'DNS:edr-relay'] + (served | map(attribute='ansible_host') | unique | map('regex_replace', '^', 'IP:') | list)) | join(' ') }}"
+      ansible.builtin.command: sh {{ script }} issue {{ pki }} {{ hostvars[item].wazuh_node_name }}-enroll server 825 {{ sans }}
+      args: { creates: "{{ pki }}/{{ hostvars[item].wazuh_node_name }}-enroll.pem" }
+      loop: "{{ groups['sms'] }}"
+
     - name: Relay client certificates (mutual TLS to the SMS tunnels)
       ansible.builtin.command: sh {{ script }} issue {{ pki }} {{ item }} client
       args: { creates: "{{ pki }}/{{ item }}.pem" }

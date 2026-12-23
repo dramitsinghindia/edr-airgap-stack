@@ -90,8 +90,8 @@ services:
       - ./.state/pki/sms1-key.pem:/etc/ssl/filebeat.key:ro
       - ./.state/sms1/ossec.conf:/wazuh-config-mount/etc/ossec.conf:ro
       - ./.state/authd.pass:/wazuh-config-mount/etc/authd.pass:ro
-      - ./.state/pki/sms1.pem:/wazuh-config-mount/etc/sslmanager.cert:ro
-      - ./.state/pki/sms1-key.pem:/wazuh-config-mount/etc/sslmanager.key:ro
+      - ./.state/pki/sms1-enroll.pem:/wazuh-config-mount/etc/sslmanager.cert:ro
+      - ./.state/pki/sms1-enroll-key.pem:/wazuh-config-mount/etc/sslmanager.key:ro
       - ../configs/wazuh/rules/0900-edr_rules.xml:/wazuh-config-mount/etc/rules/0900-edr_rules.xml:ro
       - ./.state/ioc/edr-ioc-sha256:/wazuh-config-mount/etc/lists/edr-ioc-sha256:ro
       - ./.state/ioc/edr-ioc-md5:/wazuh-config-mount/etc/lists/edr-ioc-md5:ro
@@ -99,7 +99,7 @@ services:
       - ./.state/ioc/edr-ioc-domain:/wazuh-config-mount/etc/lists/edr-ioc-domain:ro
       - ./.state/ioc/edr-ioc-md5:/wazuh-config-mount/etc/lists/edr-blocked-hashes:ro
       - velo1-events:/var/log/edr
-    depends_on: [master]
+    depends_on: [master, velo1]
 
   sms2:
     <<: *manager
@@ -114,8 +114,8 @@ services:
       - ./.state/pki/sms2-key.pem:/etc/ssl/filebeat.key:ro
       - ./.state/sms2/ossec.conf:/wazuh-config-mount/etc/ossec.conf:ro
       - ./.state/authd.pass:/wazuh-config-mount/etc/authd.pass:ro
-      - ./.state/pki/sms2.pem:/wazuh-config-mount/etc/sslmanager.cert:ro
-      - ./.state/pki/sms2-key.pem:/wazuh-config-mount/etc/sslmanager.key:ro
+      - ./.state/pki/sms2-enroll.pem:/wazuh-config-mount/etc/sslmanager.cert:ro
+      - ./.state/pki/sms2-enroll-key.pem:/wazuh-config-mount/etc/sslmanager.key:ro
       - ../configs/wazuh/rules/0900-edr_rules.xml:/wazuh-config-mount/etc/rules/0900-edr_rules.xml:ro
       - ./.state/ioc/edr-ioc-sha256:/wazuh-config-mount/etc/lists/edr-ioc-sha256:ro
       - ./.state/ioc/edr-ioc-md5:/wazuh-config-mount/etc/lists/edr-ioc-md5:ro

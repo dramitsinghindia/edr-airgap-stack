@@ -5,6 +5,7 @@
 set -eu
 CFG=/data/server.config.yaml
 mkdir -p /data /velo /var/log/edr
+touch /var/log/edr/velociraptor-events.json && chmod 0644 /var/log/edr/velociraptor-events.json
 if [ ! -s "$CFG" ]; then
   velociraptor config generate --merge "{\"Frontend\":{\"hostname\":\"velo-${REGION}\",\"bind_address\":\"0.0.0.0\",\"bind_port\":8000},\
 \"Client\":{\"server_urls\":[\"https://${CLIENT_SERVER_HOST}:8000/\"]},\
@@ -14,7 +15,7 @@ if [ ! -s "$CFG" ]; then
 \"Logging\":{\"output_directory\":\"/data/logs\",\"separate_logs_per_component\":true}}" > "$CFG"
   velociraptor --config "$CFG" config client > /velo/client.config.yaml.tmp
   mv /velo/client.config.yaml.tmp /velo/client.config.yaml
-  velociraptor --config "$CFG" config api_client --name e2e --role administrator /velo/api.config.yaml
+  velociraptor --config "$CFG" config api_client --name e2e --role administrator,api /velo/api.config.yaml
 fi
 velociraptor --config "$CFG" --definitions /artifacts frontend -v >/data/frontend.log 2>&1 &
 PID=$!

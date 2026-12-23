@@ -51,17 +51,26 @@ def test_custom_rules_logtest(event, fmt, location, rule):
         assert out["rule"].get("mitre") or rule in ("100001", "100801", "100901"), out["rule"]
 
 
+def _evt(provider, event_id, level, channel, data):
+    """An event as the Windows agent sends it: the rendered XML inside a JSON envelope."""
+    from xml.sax.saxutils import escape, quoteattr
+    fields = "".join(f"<Data Name={quoteattr(k)}>{escape(v)}</Data>" for k, v in data.items())
+    xml = ("<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System>"
+           f"<Provider Name={quoteattr(provider)}/><EventID>{event_id}</EventID><Version>0</Version><Level>{level}</Level>"
+           "<Task>0</Task><Opcode>0</Opcode><Keywords>0x8000000000000000</Keywords>"
+           "<TimeCreated SystemTime='2026-12-23T10:00:00.000000000Z'/><EventRecordID>1</EventRecordID>"
+           f"<Channel>{escape(channel)}</Channel><Computer>pc1.edr.lab</Computer></System>"
+           f"<EventData>{fields}</EventData></Event>")
+    return {"Message": "lab test event", "Event": xml}
+
+
+DEFENDER = ("Microsoft-Windows-Windows Defender", "Microsoft-Windows-Windows Defender/Operational")
 WINDOWS_CASES = [
-    ({"win": {"system": {"providerName": "Microsoft-Windows-Windows Defender", "eventID": "1116", "level": "3",
-                         "channel": "Microsoft-Windows-Windows Defender/Operational", "severityValue": "WARNING",
-                         "computer": "pc1"},
-              "eventdata": {"threat Name": "Ransom:Win32/Test", "category Name": "Ransomware", "path": "C:\\x.exe"}}}, "100101"),
-    ({"win": {"system": {"providerName": "Microsoft-Windows-Windows Defender", "eventID": "5001", "level": "4",
-                         "channel": "Microsoft-Windows-Windows Defender/Operational", "severityValue": "INFORMATION",
-                         "computer": "pc1"}, "eventdata": {}}}, "100102"),
-    ({"win": {"system": {"providerName": "Service Control Manager", "eventID": "7045", "level": "4", "channel": "System",
-                         "severityValue": "INFORMATION", "computer": "pc1"},
-              "eventdata": {"serviceName": "PSEXESVC", "imagePath": "C:\\Windows\\PSEXESVC.exe"}}}, "100401"),
+    (_evt(DEFENDER[0], 1116, 3, DEFENDER[1], {"Threat Name": "Ransom:Win32/Test", "Category Name": "Ransomware",
+                                               "Severity Name": "Severe", "Path": "file:_C:\\x.exe"}), "100101"),
+    (_evt(DEFENDER[0], 5001, 4, DEFENDER[1], {}), "100102"),
+    (_evt("Service Control Manager", 7045, 4, "System",
+          {"ServiceName": "PSEXESVC", "ImagePath": "C:\\Windows\\PSEXESVC.exe"}), "100401"),
 ]
 
 

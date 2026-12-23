@@ -44,6 +44,9 @@ def main() -> None:
         for n, ip in (("master", "10.10.0.11"), ("sms1", SMS["sms1"]), ("sms2", SMS["sms2"])):
             pki("issue", str(certs), n, "both", "825", f"IP:{ip}")
         pki("issue", str(certs), "relay-loc01", "client")
+    for n in ("sms1", "sms2"):  # enrollment certs name the relay the agents dial (see ansible/playbooks/pki.yml)
+        if not (certs / f"{n}-enroll.pem").exists():
+            pki("issue", str(certs), f"{n}-enroll", "server", "825", f"IP:{SMS[n]}", "DNS:edr-relay", f"IP:{RELAY_IP}")
     common_mgr = dict(indexer_hosts=["https://10.10.0.10:9200"], wazuh_cluster_key=CLUSTER_KEY,
                       wazuh_master_address="10.10.0.11", enrollment_password=ENROLL_PASSWORD,
                       vulnerability_detection=False, ar_whitelist=["10.10.0.0/24", "10.20.0.0/24"])

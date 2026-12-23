@@ -34,6 +34,9 @@ CFG
     exec /usr/sbin/sshd -D -e ;;
   relay)
     repo_dirs; setup_ssh_client
+    mkdir -p /certs
+    cp /lab/pki/relay-loc01.bundle.pem /lab/pki/root-ca.pem /certs/
+    chmod 600 /certs/relay-loc01.bundle.pem
     cp /lab/relay/nginx.conf /etc/nginx/sites-enabled/default
     nginx
     haproxy -f /lab/relay/haproxy.cfg -D

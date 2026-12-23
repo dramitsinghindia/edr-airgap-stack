@@ -15,6 +15,16 @@
     mode: "0750"
   loop: [/etc/velociraptor, /etc/velociraptor/artifacts, /var/lib/velociraptor, /var/log/edr]
 
+- name: Events file read by the co-located Wazuh worker (exists before the first collection)
+  ansible.builtin.file:
+    path: /var/log/edr/velociraptor-events.json
+    state: touch
+    owner: velociraptor
+    group: velociraptor
+    mode: "0644"
+    modification_time: preserve
+    access_time: preserve
+
 - name: Velociraptor binary from the published bundle
   ansible.builtin.get_url:
     url: "{{ edr_pkg_base_url }}/velociraptor/velociraptor-v{{ velociraptor_version }}-linux-amd64-musl"

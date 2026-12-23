@@ -75,8 +75,8 @@
     group: wazuh
     mode: "0640"
   loop:
-    - { src: "{{ wazuh_node_name }}.pem", dest: sslmanager.cert }
-    - { src: "{{ wazuh_node_name }}-key.pem", dest: sslmanager.key }
+    - { src: "{{ wazuh_node_name }}{{ '-enroll' if wazuh_node_type == 'worker' else '' }}.pem", dest: sslmanager.cert }
+    - { src: "{{ wazuh_node_name }}{{ '-enroll' if wazuh_node_type == 'worker' else '' }}-key.pem", dest: sslmanager.key }
   notify: Restart wazuh-manager
 
 - name: Filebeat certificates
