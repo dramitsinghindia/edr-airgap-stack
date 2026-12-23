@@ -1,0 +1,80 @@
+---
+- name: Velociraptor user and directories
+  ansible.builtin.user:
+    name: velociraptor
+    system: true
+    home: /var/lib/velociraptor
+    shell: /usr/sbin/nologin
+
+- name: Directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: velociraptor
+    group: velociraptor
+    mode: "0750"
+  loop: [/etc/velociraptor, /etc/velociraptor/artifacts, /var/lib/velociraptor, /var/log/edr]
+
+- name: Velociraptor binary from the published bundle
+  ansible.builtin.get_url:
+    url: "{{ edr_pkg_base_url }}/velociraptor/velociraptor-v{{ velociraptor_version }}-linux-amd64-musl"
+    dest: /usr/local/bin/velociraptor
+    mode: "0755"
+    checksum: "{{ velociraptor_sha256 | default(omit) }}"
+
+- name: EDR artifacts
+  ansible.builtin.copy:
+    src: "{{ edr_configs_dir }}/velociraptor/artifacts/"
+    dest: /etc/velociraptor/artifacts/
+    owner: velociraptor
+    group: velociraptor
+    mode: "0640"
+  notify: Restart velociraptor
+
+- name: Check for an existing server configuration
+  ansible.builtin.stat:
+    path: /etc/velociraptor/server.config.yaml
+  register: velo_cfg
+
+- name: Generate the regional server configuration (keys are unique per region)
+  ansible.builtin.shell: |
+    set -e
+    velociraptor config generate --merge '{{ velo_merge | to_json }}' > /etc/velociraptor/server.config.yaml
+    chown velociraptor:velociraptor /etc/velociraptor/server.config.yaml
+    chmod 0600 /etc/velociraptor/server.config.yaml
+    velociraptor --config /etc/velociraptor/server.config.yaml config client > /etc/velociraptor/client.config.yaml
+  args:
+    executable: /bin/sh
+  vars:
+    velo_merge:
+      Frontend: { hostname: "{{ wazuh_node_name }}", bind_address: 127.0.0.1, bind_port: 8000 }
+      # The installers replace RELAY_ADDRESS with the endpoint's own location relay.
+      Client: { server_urls: ["https://RELAY_ADDRESS:8000/"] }
+      GUI: { bind_address: "{{ ansible_host }}", bind_port: 8889 }
+      API: { bind_address: 127.0.0.1, bind_port: 8001 }
+      Datastore: { implementation: FileBaseDataStore, location: /var/lib/velociraptor, filestore_directory: /var/lib/velociraptor }
+  when: not velo_cfg.stat.exists
+  changed_when: true
+
+- name: Back up server and client configuration to the control node (without them clients cannot reconnect)
+  ansible.builtin.fetch:
+    src: "/etc/velociraptor/{{ item }}"
+    dest: "{{ edr_pki_dir }}/velociraptor/{{ inventory_hostname }}/{{ item }}"
+    flat: true
+  loop: [server.config.yaml, client.config.yaml]
+
+- name: Service units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    mode: "0644"
+  loop: [velociraptor.service, velociraptor-forwarder.service]
+  notify: Restart velociraptor
+
+- name: Enable services
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+  loop: [velociraptor, velociraptor-forwarder]

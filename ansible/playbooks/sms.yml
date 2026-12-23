@@ -1,0 +1,12 @@
+---
+- name: Site Management Servers - Wazuh worker, TLS tunnel, Velociraptor, content repo, shaper
+  hosts: sms
+  become: true
+  serial: 1          # one region at a time
+  roles: [common, edr_repo, wazuh_manager, haproxy_tunnel, velociraptor_server, backup]
+  tasks:
+    - name: Shaper towards this SMS's locations
+      ansible.builtin.include_role:
+        name: shaper
+      vars:
+        shaper_mode: sms

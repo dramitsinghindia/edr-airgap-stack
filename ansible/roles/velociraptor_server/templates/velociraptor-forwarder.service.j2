@@ -1,0 +1,15 @@
+[Unit]
+Description=Forward Velociraptor collections to the local Wazuh worker
+After=velociraptor.service
+Requires=velociraptor.service
+
+[Service]
+User=velociraptor
+Group=velociraptor
+ExecStartPre=/usr/local/bin/velociraptor --config /etc/velociraptor/server.config.yaml config api_client --name forwarder --role administrator /var/lib/velociraptor/forwarder.api.yaml
+ExecStart=/usr/local/bin/velociraptor --api_config /var/lib/velociraptor/forwarder.api.yaml query "SELECT * FROM Artifact.Custom.EDR.ForwardToWazuh(OutputFile='/var/log/edr/velociraptor-events.json')"
+Restart=always
+RestartSec=15
+
+[Install]
+WantedBy=multi-user.target

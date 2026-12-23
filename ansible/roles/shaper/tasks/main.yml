@@ -1,0 +1,48 @@
+---
+- name: Find the WAN interface (the one holding the default route)
+  ansible.builtin.set_fact:
+    shaper_iface: "{{ shaper_wan_iface | default(ansible_default_ipv4.interface) }}"
+
+- name: Render relay shaper (all EDR traffic of the location capped and prioritised)
+  ansible.builtin.command: >-
+    {{ edr_install_dir }}/venv/bin/edrctl shaper render-relay --iface {{ shaper_iface }} --cap-kbps {{ edr_cap_kbps }}
+  register: shaper_relay
+  changed_when: false
+  when: shaper_mode == 'relay'
+
+- name: Locations served by this SMS
+  ansible.builtin.copy:
+    dest: /etc/edr/locations.yml
+    mode: "0644"
+    content: |
+      locations:
+      {% for h in groups['relays'] if hostvars[h].parent_sms == inventory_hostname %}
+        - {name: {{ hostvars[h].location }}, relay_ip: {{ hostvars[h].ansible_host }}, cap_kbps: {{ hostvars[h].edr_cap_kbps | default(edr_cap_kbps) }}}
+      {% endfor %}
+  when: shaper_mode == 'sms'
+
+- name: Render SMS shaper (one capped class per location relay)
+  ansible.builtin.command: >-
+    {{ edr_install_dir }}/venv/bin/edrctl shaper render-sms --iface {{ shaper_iface }} --locations /etc/edr/locations.yml
+  register: shaper_sms
+  changed_when: false
+  when: shaper_mode == 'sms'
+
+- name: Install shaper script
+  ansible.builtin.copy:
+    dest: /etc/edr/shaper.sh
+    content: "{{ (shaper_relay.stdout if shaper_mode == 'relay' else shaper_sms.stdout) + '\n' }}"
+    mode: "0755"
+  notify: Apply shaper
+
+- name: Install shaper unit
+  ansible.builtin.copy:
+    src: "{{ edr_configs_dir }}/systemd/edr-shaper.service"
+    dest: /etc/systemd/system/edr-shaper.service
+    mode: "0644"
+
+- name: Enable shaper at boot
+  ansible.builtin.systemd_service:
+    name: edr-shaper
+    enabled: true
+    daemon_reload: true

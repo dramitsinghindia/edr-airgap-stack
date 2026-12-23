@@ -1,0 +1,39 @@
+---
+# Creates the internal CA and every certificate the inventory needs, on the admin host.
+- name: Internal PKI
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    pki: "{{ edr_pki_dir }}"
+    script: "{{ playbook_dir }}/../../deploy/pki/edr-pki.sh"
+  tasks:
+    - name: Root CA
+      ansible.builtin.command: sh {{ script }} init {{ pki }}
+      args: { creates: "{{ pki }}/root-ca.pem" }
+
+    - name: Indexer node certificates
+      ansible.builtin.command: sh {{ script }} issue {{ pki }} {{ hostvars[item].indexer_node_name }} both 825 IP:{{ hostvars[item].ansible_host }}
+      args: { creates: "{{ pki }}/{{ hostvars[item].indexer_node_name }}.pem" }
+      loop: "{{ groups['indexer'] }}"
+
+    - name: Indexer admin and dashboard certificates
+      ansible.builtin.command: sh {{ script }} issue {{ pki }} {{ item.name }} {{ item.kind }} 825 {{ item.san }}
+      args: { creates: "{{ pki }}/{{ item.name }}.pem" }
+      loop:
+        - { name: admin, kind: client, san: "" }
+        - { name: dashboard, kind: server, san: "IP:{{ hostvars[groups['global'][0]].ansible_host }}" }
+
+    - name: Wazuh node certificates (enrollment, Filebeat, SMS tunnel endpoint)
+      ansible.builtin.command: sh {{ script }} issue {{ pki }} {{ hostvars[item].wazuh_node_name }} both 825 IP:{{ hostvars[item].ansible_host }}
+      args: { creates: "{{ pki }}/{{ hostvars[item].wazuh_node_name }}.pem" }
+      loop: "{{ groups['global'] + groups['sms'] }}"
+
+    - name: Relay client certificates (mutual TLS to the SMS tunnels)
+      ansible.builtin.command: sh {{ script }} issue {{ pki }} {{ item }} client
+      args: { creates: "{{ pki }}/{{ item }}.pem" }
+      loop: "{{ groups['relays'] }}"
+
+    - name: SSH key for tiered content sync
+      ansible.builtin.command: ssh-keygen -q -t ed25519 -N "" -C edrsync -f {{ pki }}/ssh/edrsync_ed25519
+      args: { creates: "{{ pki }}/ssh/edrsync_ed25519" }

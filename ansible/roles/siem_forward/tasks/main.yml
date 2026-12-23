@@ -1,0 +1,25 @@
+---
+# Alerts to an on-premise SIEM over syslog/TLS in JSON (spec 8.8, 8.9). Wazuh's own syslog
+# output is plain UDP, so it is pointed at a local rsyslog that re-sends over TLS.
+- name: Install rsyslog TLS support
+  ansible.builtin.package:
+    name: "{{ 'rsyslog-gnutls' if ansible_os_family == 'Debian' else 'rsyslog-gnutls' }}"
+    state: present
+  when: siem_syslog_server | length > 0
+
+- name: Rsyslog relay to the SIEM
+  ansible.builtin.copy:
+    dest: /etc/rsyslog.d/60-edr-siem.conf
+    mode: "0644"
+    content: |
+      # Managed by Ansible (roles/siem_forward)
+      global(DefaultNetstreamDriver="gtls" DefaultNetstreamDriverCAFile="/etc/ssl/root-ca.pem")
+      module(load="imudp")
+      input(type="imudp" address="127.0.0.1" port="{{ siem_local_relay_port | default(10514) }}" ruleset="edr_siem")
+      ruleset(name="edr_siem") {
+        action(type="omfwd" target="{{ siem_syslog_server.split(':')[0] }}" port="{{ siem_syslog_server.split(':')[1] | default('6514') }}"
+               protocol="tcp" StreamDriver="gtls" StreamDriverMode="1" StreamDriverAuthMode="x509/name"
+               queue.type="LinkedList" queue.filename="edr_siem" queue.saveOnShutdown="on" action.resumeRetryCount="-1")
+      }
+  when: siem_syslog_server | length > 0
+  notify: Restart rsyslog

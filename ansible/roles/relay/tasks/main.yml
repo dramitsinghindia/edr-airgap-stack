@@ -1,0 +1,74 @@
+---
+- name: Install relay packages
+  ansible.builtin.package:
+    name: [haproxy, nginx, rsync]
+    state: present
+
+- name: Relay client certificate bundle and CA
+  ansible.builtin.copy:
+    src: "{{ edr_pki_dir }}/{{ item.src }}"
+    dest: "/etc/haproxy/{{ item.dest }}"
+    owner: root
+    group: haproxy
+    mode: "0640"
+  loop:
+    - { src: "{{ inventory_hostname }}.bundle.pem", dest: relay.bundle.pem }
+    - { src: root-ca.pem, dest: root-ca.pem }
+  notify: Reload haproxy
+
+- name: Relay tunnel configuration (primary SMS, standby SMS as backup)
+  ansible.builtin.template:
+    src: "{{ edr_configs_dir }}/haproxy/relay.cfg.j2"
+    dest: /etc/haproxy/haproxy.cfg
+    mode: "0644"
+    validate: "haproxy -c -f %s"
+  vars:
+    tls_cert: /etc/haproxy/relay.bundle.pem
+    tls_ca: /etc/haproxy/root-ca.pem
+    relay_listen_address: "{{ ansible_host }}"
+    sms_upstreams: >-
+      {{ [{'name': hostvars[parent_sms].wazuh_node_name, 'address': hostvars[parent_sms].ansible_host}]
+         + ([{'name': hostvars[standby_sms].wazuh_node_name, 'address': hostvars[standby_sms].ansible_host}]
+            if standby_sms | default('') else []) }}
+  notify: Reload haproxy
+
+- name: Region directory
+  ansible.builtin.file:
+    path: /srv/edr-region/velociraptor
+    state: directory
+    mode: "0755"
+
+- name: Region files served to endpoints (Velociraptor client config of the parent SMS, signing keyring)
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "/srv/edr-region/{{ item.dest }}"
+    mode: "0644"
+  loop:
+    - { src: "{{ edr_pki_dir }}/velociraptor/{{ parent_sms }}/client.config.yaml", dest: velociraptor/client.config.yaml }
+    - { src: "{{ edr_pki_dir }}/edr-signing.gpg", dest: edr-signing.gpg }
+
+- name: Content cache site
+  ansible.builtin.template:
+    src: "{{ edr_configs_dir }}/nginx/relay-repo.conf.j2"
+    dest: "{{ '/etc/nginx/sites-enabled/edr-relay.conf' if ansible_os_family == 'Debian' else '/etc/nginx/conf.d/edr-relay.conf' }}"
+    mode: "0644"
+  notify: Reload nginx
+
+- name: Remove the distribution default site
+  ansible.builtin.file:
+    path: /etc/nginx/sites-enabled/default
+    state: absent
+  notify: Reload nginx
+
+- name: Enable services
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop: [haproxy, nginx]
+
+- name: Traffic shaper for this location
+  ansible.builtin.include_role:
+    name: shaper
+  vars:
+    shaper_mode: relay

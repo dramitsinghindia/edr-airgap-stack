@@ -1,0 +1,5 @@
+---
+- name: Restart wazuh-dashboard
+  ansible.builtin.systemd_service:
+    name: wazuh-dashboard
+    state: restarted

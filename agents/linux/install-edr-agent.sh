@@ -1,0 +1,177 @@
+#!/bin/sh
+# Install / upgrade the EDR agent stack on a Linux endpoint from its location relay (spec 2.5, 4.7, 4.9).
+#
+#   install-edr-agent.sh --relay 10.101.1.5 --group loc001-lowbw --password-file /path/authd.pass \
+#                        [--standby-relay IP] [--sms IP] [--name HOST] [--containers] [--no-clamav] [--dry-run]
+#
+# Everything is fetched from http://<relay>:8080/ (the verified, published bundle): no internet,
+# and packages are not pulled across the WAN once per endpoint. Supports RHEL/Rocky/Alma/Oracle
+# 8-10, Ubuntu 20.04-24.04, Debian 11-13, SLES 12/15 (spec Table 4A). No reboot required.
+set -eu
+RELAY="" STANDBY="" SMS="" GROUP="" PASSFILE="" NAME="" CONTAINERS=0 CLAMAV=1 DRY=0
+WAZUH_VERSION=${WAZUH_VERSION:-4.14.12}
+VELO_VERSION=${VELO_VERSION:-0.77.4}
+
+usage() { sed -n '2,10p' "$0"; exit 2; }
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --relay) RELAY=$2; shift 2 ;;
+    --standby-relay) STANDBY=$2; shift 2 ;;
+    --sms) SMS=$2; shift 2 ;;
+    --group) GROUP=$2; shift 2 ;;
+    --password-file) PASSFILE=$2; shift 2 ;;
+    --name) NAME=$2; shift 2 ;;
+    --containers) CONTAINERS=1; shift ;;
+    --no-clamav) CLAMAV=0; shift ;;
+    --dry-run) DRY=1; shift ;;
+    -h|--help) usage ;;
+    *) echo "unknown option $1" >&2; usage ;;
+  esac
+done
+[ -n "$RELAY" ] && [ -n "$GROUP" ] && [ -n "$PASSFILE" ] || usage
+[ "$(id -u)" -eq 0 ] || { echo "run as root" >&2; exit 1; }
+BASE="http://$RELAY:8080"
+run() { if [ "$DRY" -eq 1 ]; then echo "+ $*"; else "$@"; fi; }
+log() { echo "[edr-install] $*"; }
+
+# shellcheck source=/dev/null
+. /etc/os-release
+case "$ID $ID_LIKE" in
+  *debian*|*ubuntu*) FAM=deb ;;
+  *rhel*|*fedora*|*centos*) FAM=rpm ;;
+  *suse*) FAM=suse ;;
+  *) echo "unsupported distribution: $ID" >&2; exit 1 ;;
+esac
+ARCH=$(uname -m)
+case "$ARCH" in x86_64) DEB_ARCH=amd64; RPM_ARCH=x86_64; VELO_ARCH=amd64 ;;
+                aarch64) DEB_ARCH=arm64; RPM_ARCH=aarch64; VELO_ARCH=arm64 ;;
+                *) echo "unsupported architecture $ARCH" >&2; exit 1 ;; esac
+
+TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+
+# The relay serves the signed manifest of the published bundle; every bundle file fetched
+# below is checked against it (region files under region/ are installed by Ansible on the relay).
+MANIFEST="$TMP/manifest.json"
+if [ "$DRY" -eq 0 ]; then
+  curl -fsS -o "$MANIFEST" "$BASE/manifest.json"
+  curl -fsS -o "$MANIFEST.asc" "$BASE/manifest.json.asc"
+  curl -fsS -o "$TMP/trust.gpg" "$BASE/region/edr-signing.gpg"
+  if command -v gpgv >/dev/null 2>&1; then
+    gpgv --keyring "$TMP/trust.gpg" "$MANIFEST.asc" "$MANIFEST" 2>/dev/null || { echo "bundle manifest signature invalid" >&2; exit 1; }
+  else
+    log "WARNING: gpgv not installed - manifest signature not checked (file hashes still are)"
+  fi
+fi
+
+fetch() { # fetch <relative-url> <dest>; bundle files must match the signed manifest
+  run curl -fsS --retry 5 --retry-delay 10 -o "$2" "$BASE/$1"
+  [ "$DRY" -eq 1 ] && return 0
+  case "$1" in region/*) return 0 ;; esac
+  want=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["files"].get("payload/"+sys.argv[2],{}).get("sha256",""))' "$MANIFEST" "$1" 2>/dev/null || true)
+  [ -n "$want" ] || { echo "$1 is not part of the signed bundle" >&2; exit 1; }
+  got=$(sha256sum "$2" | cut -d' ' -f1)
+  [ "$got" = "$want" ] || { echo "checksum mismatch for $1" >&2; exit 1; }
+}
+
+log "Wazuh agent $WAZUH_VERSION ($FAM/$ARCH) from relay $RELAY"
+if [ "$FAM" = deb ]; then
+  fetch "wazuh-packages/wazuh-agent_${WAZUH_VERSION}-1_${DEB_ARCH}.deb" "$TMP/agent.deb"
+  run env WAZUH_MANAGER="$RELAY" apt-get install -y "$TMP/agent.deb"
+else
+  fetch "wazuh-packages/wazuh-agent-${WAZUH_VERSION}-1.${RPM_ARCH}.rpm" "$TMP/agent.rpm"
+  run rpm --import "$BASE/wazuh-packages/GPG-KEY-WAZUH" 2>/dev/null || true
+  if [ "$FAM" = rpm ]; then run env WAZUH_MANAGER="$RELAY" dnf install -y "$TMP/agent.rpm"
+  else run env WAZUH_MANAGER="$RELAY" zypper --non-interactive install "$TMP/agent.rpm"; fi
+fi
+
+log "agent configuration (relay -> standby -> SMS failover)"
+SERVERS="$RELAY"; [ -n "$STANDBY" ] && SERVERS="$SERVERS $STANDBY"; [ -n "$SMS" ] && SERVERS="$SERVERS $SMS"
+fetch "edr-config/root-ca.pem" "$TMP/root-ca.pem"
+if [ "$DRY" -eq 0 ]; then
+  {
+    echo "<ossec_config>"
+    echo "  <client>"
+    for s in $SERVERS; do
+      printf '    <server><address>%s</address><port>1514</port><protocol>tcp</protocol><max_retries>5</max_retries><retry_interval>10</retry_interval></server>\n' "$s"
+    done
+    echo "    <notify_time>60</notify_time><time-reconnect>300</time-reconnect><auto_restart>yes</auto_restart><crypto_method>aes</crypto_method>"
+    echo "    <enrollment><enabled>yes</enabled><manager_address>$RELAY</manager_address><port>1515</port>"
+    [ -n "$NAME" ] && echo "      <agent_name>$NAME</agent_name>"
+    echo "      <groups>$GROUP</groups><authorization_pass_path>/var/ossec/etc/authd.pass</authorization_pass_path>"
+    echo "      <server_ca_path>/var/ossec/etc/root-ca.pem</server_ca_path></enrollment>"
+    echo "  </client>"
+    echo "  <client_buffer><disabled>no</disabled><queue_size>20000</queue_size><events_per_second>100</events_per_second></client_buffer>"
+    echo "  <active-response><disabled>no</disabled><ca_store>etc/wpk_root.pem</ca_store><ca_verification>yes</ca_verification></active-response>"
+    echo "  <localfile><log_format>syslog</log_format><location>/var/log/edr-selftest.log</location></localfile>"
+    echo "  <localfile><log_format>syslog</log_format><location>/var/ossec/logs/active-responses.log</location></localfile>"
+    echo "</ossec_config>"
+  } > /var/ossec/etc/ossec.conf
+  install -m 0640 -o root -g wazuh "$PASSFILE" /var/ossec/etc/authd.pass
+  install -m 0644 "$TMP/root-ca.pem" /var/ossec/etc/root-ca.pem
+  touch /var/log/edr-selftest.log
+fi
+
+log "active-response scripts"
+for f in isolate-host edr-response; do
+  fetch "edr-config/active-response/$f" "$TMP/$f"
+  run install -m 0750 -o root -g wazuh "$TMP/$f" "/var/ossec/active-response/bin/$f"
+done
+run sh -c 'command -v nft >/dev/null 2>&1 || command -v iptables >/dev/null 2>&1' || log "WARNING: neither nftables nor iptables found - isolation will fail"
+
+log "auditd rules"
+if command -v auditctl >/dev/null 2>&1; then
+  fetch "edr-config/auditd/edr.rules" "$TMP/edr.rules"
+  run install -m 0640 "$TMP/edr.rules" /etc/audit/rules.d/50-edr.rules
+  run augenrules --load || true
+fi
+
+log "Velociraptor client"
+fetch "velociraptor/velociraptor-v${VELO_VERSION}-linux-${VELO_ARCH}-musl" "$TMP/velociraptor"
+run install -m 0755 "$TMP/velociraptor" /usr/local/bin/velociraptor
+fetch "region/velociraptor/client.config.yaml" "$TMP/client.config.yaml"
+run mkdir -p /etc/velociraptor
+if [ "$DRY" -eq 0 ]; then
+  sed "s/RELAY_ADDRESS/$RELAY/g" "$TMP/client.config.yaml" > /etc/velociraptor/client.config.yaml
+  chmod 0600 /etc/velociraptor/client.config.yaml
+  cat > /etc/systemd/system/velociraptor-client.service <<UNIT
+[Unit]
+Description=Velociraptor client (EDR)
+After=network-online.target
+[Service]
+ExecStart=/usr/local/bin/velociraptor --config /etc/velociraptor/client.config.yaml client --quiet
+Restart=always
+RestartSec=30
+Nice=10
+[Install]
+WantedBy=multi-user.target
+UNIT
+fi
+
+if [ "$CLAMAV" -eq 1 ]; then
+  log "ClamAV (distribution package from the internal mirror) with relay private mirror"
+  if [ "$FAM" = deb ]; then run apt-get install -y clamav clamav-daemon
+  elif [ "$FAM" = rpm ]; then run dnf install -y clamav clamd clamav-update
+  else run zypper --non-interactive install clamav; fi
+  if [ "$DRY" -eq 0 ]; then
+    CONF=/etc/clamav; [ -d /etc/clamd.d ] && CONF=/etc
+    fetch "edr-config/clamav/freshclam.conf" "$TMP/freshclam.conf"
+    sed "s/RELAY_ADDRESS/$RELAY/g" "$TMP/freshclam.conf" > "$CONF/freshclam.conf"
+  fi
+fi
+
+if [ "$CONTAINERS" -eq 1 ]; then
+  log "Falco (container host)"
+  if [ "$FAM" = deb ]; then fetch "falco/falco_${FALCO_VERSION:-0.45.2}_${DEB_ARCH}.deb" "$TMP/falco.deb"; run apt-get install -y "$TMP/falco.deb"
+  else fetch "falco/falco-${FALCO_VERSION:-0.45.2}-${RPM_ARCH}.rpm" "$TMP/falco.rpm"; run dnf install -y "$TMP/falco.rpm"; fi
+  run mkdir -p /etc/falco/config.d /var/log/falco
+  fetch "edr-config/falco/falco.edr.yaml" "$TMP/falco.edr.yaml"
+  run install -m 0644 "$TMP/falco.edr.yaml" /etc/falco/config.d/falco.edr.yaml
+  run systemctl enable --now falco-modern-bpf.service || run systemctl enable --now falco
+fi
+
+log "starting services"
+run systemctl daemon-reload
+run systemctl enable --now wazuh-agent
+run systemctl enable --now velociraptor-client
+[ "$CLAMAV" -eq 1 ] && { run systemctl enable --now clamav-freshclam 2>/dev/null || true; run systemctl enable --now clamav-daemon clamd@scan 2>/dev/null || true; }
+log "done - verify with: /var/ossec/bin/wazuh-control status"

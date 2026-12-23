@@ -1,0 +1,5 @@
+---
+- name: Global console - Wazuh master, dashboard, Global content repository
+  hosts: global
+  become: true
+  roles: [common, edr_repo, wazuh_manager, wazuh_dashboard, backup, siem_forward]

@@ -1,0 +1,7 @@
+---
+# The DR site runs a standby indexer node restoring nightly snapshots and a cold Wazuh master
+# configured from the same templates. Promotion steps: docs/operations.md#disaster-recovery
+- name: DR replica
+  hosts: dr
+  become: true
+  roles: [common, edr_repo, backup]

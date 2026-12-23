@@ -1,0 +1,16 @@
+---
+# Full deployment, in dependency order. Run from the offline admin host:
+#   ansible-playbook playbooks/pki.yml          (once; creates .pki/)
+#   ansible-playbook playbooks/site.yml --ask-vault-pass
+- name: Indexer cluster
+  ansible.builtin.import_playbook: indexer.yml
+- name: Global console (Wazuh master, dashboard, Global content repo)
+  ansible.builtin.import_playbook: global.yml
+- name: Site Management Servers
+  ansible.builtin.import_playbook: sms.yml
+- name: Location relays
+  ansible.builtin.import_playbook: relays.yml
+- name: DR replica
+  ansible.builtin.import_playbook: dr.yml
+- name: Linux endpoints managed by Ansible
+  ansible.builtin.import_playbook: agents-linux.yml

@@ -1,0 +1,40 @@
+---
+# Backups and DR (spec 2.9, 8.12): nightly indexer snapshots to the shared repository the DR
+# site restores from, plus configuration archives of every Wazuh node, Velociraptor and the
+# content repository pointers. RPO 24 h; RTO is the documented restore in docs/operations.md.
+- name: Backup directory
+  ansible.builtin.file:
+    path: "{{ backup_dir }}"
+    state: directory
+    mode: "0700"
+
+- name: Configuration backup script
+  ansible.builtin.copy:
+    dest: /usr/local/sbin/edr-config-backup
+    mode: "0700"
+    content: |
+      #!/bin/sh
+      # Managed by Ansible (roles/backup)
+      tar -czf {{ backup_dir }}/edr-config-$(hostname)-$(date +%F).tgz --ignore-failed-read \
+        /var/ossec/etc /var/ossec/api/configuration /etc/velociraptor /etc/haproxy /etc/edr \
+        {{ edr_repo_root }}/channels {{ edr_repo_root }}/audit.log 2>/dev/null
+      find {{ backup_dir }} -name 'edr-config-*' -mtime +{{ backup_keep_days }} -delete
+
+- name: Nightly configuration archive
+  ansible.builtin.copy:
+    dest: /etc/cron.d/edr-config-backup
+    mode: "0644"
+    content: |
+      # Managed by Ansible (roles/backup)
+      30 1 * * * root /usr/local/sbin/edr-config-backup
+
+- name: Nightly indexer snapshot (Global only)
+  ansible.builtin.copy:
+    dest: /etc/cron.d/edr-indexer-snapshot
+    mode: "0600"
+    content: |
+      # Managed by Ansible (roles/backup)
+      0 2 * * * root curl -fsS --cacert /etc/ssl/root-ca.pem -u admin:{{ indexer_admin_password }} -X PUT
+      {{- ' ' }}"{{ indexer_hosts[0] }}/_snapshot/edr-dr/nightly-$(date +\%F)?wait_for_completion=false" >/dev/null
+  when: inventory_hostname in groups['global']
+  no_log: true

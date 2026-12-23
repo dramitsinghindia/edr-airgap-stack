@@ -1,0 +1,29 @@
+---
+# Linux endpoints managed by Ansible use the same installer as manual and SCCM-style installs.
+- name: Copy the installer
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../agents/linux/install-edr-agent.sh"
+    dest: /root/install-edr-agent.sh
+    mode: "0700"
+
+- name: Enrollment password
+  ansible.builtin.copy:
+    dest: /root/.edr-authd.pass
+    content: "{{ enrollment_password }}\n"
+    mode: "0600"
+  no_log: true
+
+- name: Run the installer against the location relay
+  ansible.builtin.command: >-
+    /root/install-edr-agent.sh --relay {{ agent_relay }} --group {{ agent_group }}
+    --password-file /root/.edr-authd.pass --name {{ inventory_hostname }}
+    {{ '--standby-relay ' + agent_standby_relay if agent_standby_relay | default('') else '' }}
+    {{ '--containers' if agent_container_host | default(false) else '' }}
+  args:
+    creates: /var/ossec/etc/client.keys.edr-installed
+  notify: Mark agent installation
+
+- name: Remove the password copy
+  ansible.builtin.file:
+    path: /root/.edr-authd.pass
+    state: absent

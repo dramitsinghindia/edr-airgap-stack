@@ -1,0 +1,5 @@
+---
+- name: Linux endpoints
+  hosts: linux_endpoints
+  become: true
+  roles: [agent_linux]

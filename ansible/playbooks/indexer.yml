@@ -1,0 +1,5 @@
+---
+- name: Wazuh indexer cluster (Global site)
+  hosts: indexer
+  become: true
+  roles: [common, wazuh_indexer]

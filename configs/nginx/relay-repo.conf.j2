@@ -11,6 +11,12 @@ server {
 
     location = /healthz { access_log off; return 200 "ok\n"; }
 
+    # Signed manifest of the published bundle (installers verify every file against it)
+    location = /manifest.json { alias {{ edr_repo_root | default('/srv/edr-repo') }}/published/prod/../manifest.json; }
+    location = /manifest.json.asc { alias {{ edr_repo_root | default('/srv/edr-repo') }}/published/prod/../manifest.json.asc; }
+    # Region-specific files placed by Ansible: Velociraptor client config, signing keyring
+    location /region/ { alias {{ edr_region_dir | default('/srv/edr-region') }}/; }
+
     # ClamAV freshclam private mirror (PrivateMirror http://<relay>:8080/clamav)
     location /clamav/ { alias {{ edr_repo_root | default('/srv/edr-repo') }}/published/prod/clamav/; }
 

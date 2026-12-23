@@ -1,0 +1,37 @@
+---
+# Import a signed bundle brought in by removable media / data diode, then stage it.
+#   ansible-playbook playbooks/offline-update.yml -e bundle=/media/usb/edr-20261223-0100.full.tar.xz
+#   ansible-playbook playbooks/offline-update.yml -e bundle_id=edr-20261223-0100 -e promote_to=test
+#   ansible-playbook playbooks/offline-update.yml -e bundle_id=... -e promote_to=prod -e site=sms1
+- name: Import and promote an offline bundle on the Global repository
+  hosts: global
+  become: true
+  become_user: edrsync
+  tasks:
+    - name: Copy the archive
+      ansible.builtin.copy:
+        src: "{{ bundle }}"
+        dest: "/tmp/{{ bundle | basename }}"
+        mode: "0600"
+      when: bundle is defined
+
+    - name: Verify and import (signature + every file hash; rejects are audited)
+      ansible.builtin.command: "{{ edr_install_dir }}/venv/bin/edrctl repo import --root {{ edr_repo_root }} /tmp/{{ bundle | basename }}"
+      when: bundle is defined
+      changed_when: true
+
+    - name: Promote
+      ansible.builtin.command: >-
+        {{ edr_install_dir }}/venv/bin/edrctl repo promote {{ bundle_id }} --channel {{ promote_to }}
+        {{ '--site ' + site if site is defined else '' }} --root {{ edr_repo_root }}
+      when: promote_to is defined
+      changed_when: true
+
+    - name: Repository status
+      ansible.builtin.command: "{{ edr_install_dir }}/venv/bin/edrctl repo status --root {{ edr_repo_root }}"
+      register: offline_status
+      changed_when: false
+
+    - name: Show status
+      ansible.builtin.debug:
+        var: offline_status.stdout_lines

@@ -31,7 +31,7 @@
     - { src: admin-key.pem, dest: admin-key.pem }
   notify: Restart wazuh-indexer
 
-- name: opensearch.yml
+- name: Indexer node configuration (opensearch.yml)
   ansible.builtin.template:
     src: "{{ edr_configs_dir }}/wazuh/indexer/opensearch.yml.j2"
     dest: /etc/wazuh-indexer/opensearch.yml
@@ -77,7 +77,7 @@
   changed_when: "'Done with success' in indexer_secinit.stdout"
   failed_when: indexer_secinit.rc != 0 and 'already initialized' not in indexer_secinit.stdout
 
-- name: Retention policy - delete alert indices after {{ alert_retention_days }} days (spec 8.10)
+- name: Alert retention policy (spec 8.10) - days {{ alert_retention_days }}
   ansible.builtin.uri:
     url: "https://{{ ansible_host }}:9200/_plugins/_ism/policies/edr-retention"
     method: PUT

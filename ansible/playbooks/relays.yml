@@ -1,0 +1,6 @@
+---
+- name: Location relays - TLS tunnel, content cache, shaper
+  hosts: relays
+  become: true
+  serial: 10
+  roles: [common, edr_repo, relay]

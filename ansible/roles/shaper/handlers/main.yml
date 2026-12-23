@@ -1,0 +1,6 @@
+---
+- name: Apply shaper
+  ansible.builtin.systemd_service:
+    name: edr-shaper
+    state: restarted
+    daemon_reload: true

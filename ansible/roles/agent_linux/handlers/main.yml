@@ -1,0 +1,6 @@
+---
+- name: Mark agent installation
+  ansible.builtin.file:
+    path: /var/ossec/etc/client.keys.edr-installed
+    state: touch
+    mode: "0600"

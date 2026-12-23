@@ -8,8 +8,9 @@ RUN apt-get update \
  && curl -fsSL -o /tmp/wazuh-agent.deb \
       "https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_${WAZUH_VERSION}-1_amd64.deb" \
  && apt-get install -y /tmp/wazuh-agent.deb \
- && curl -fsSL -o /usr/local/bin/velociraptor \
-      "https://github.com/Velocidex/velociraptor/releases/download/v${VELOCIRAPTOR_VERSION}/velociraptor-v${VELOCIRAPTOR_VERSION}-linux-amd64" \
+ && curl -fsSL \
+      "https://github.com/Velocidex/velociraptor/releases/download/v${VELOCIRAPTOR_VERSION}/velociraptor-v${VELOCIRAPTOR_VERSION}-linux-amd64-musl.gz" \
+    | gunzip > /usr/local/bin/velociraptor \
  && chmod 0755 /usr/local/bin/velociraptor \
  && rm -rf /var/lib/apt/lists/* /tmp/*.deb
 COPY entrypoint.sh /entrypoint.sh

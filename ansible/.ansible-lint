@@ -1,0 +1,6 @@
+---
+# Deployment-wide variables are intentionally shared across roles (edr_*, wazuh_*, pkg_*),
+# so the role-prefix naming rule does not fit this project.
+skip_list:
+  - var-naming[no-role-prefix]
+offline: true

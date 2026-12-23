@@ -1,0 +1,18 @@
+[Unit]
+Description=Velociraptor regional server ({{ region }})
+After=network-online.target
+
+[Service]
+User=velociraptor
+Group=velociraptor
+ExecStart=/usr/local/bin/velociraptor --config /etc/velociraptor/server.config.yaml --definitions /etc/velociraptor/artifacts frontend
+Restart=always
+RestartSec=10
+LimitNOFILE=65536
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/velociraptor /var/log/edr
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

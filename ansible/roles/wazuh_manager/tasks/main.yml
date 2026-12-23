@@ -97,6 +97,19 @@
     mode: "0600"
   notify: Restart filebeat
 
+- name: Wazuh API presents the internal-PKI certificate (master)
+  ansible.builtin.copy:
+    src: "{{ edr_pki_dir }}/{{ item.src }}"
+    dest: "/var/ossec/api/configuration/ssl/{{ item.dest }}"
+    owner: wazuh
+    group: wazuh
+    mode: "0400"
+  loop:
+    - { src: "{{ wazuh_node_name }}.pem", dest: server.crt }
+    - { src: "{{ wazuh_node_name }}-key.pem", dest: server.key }
+  when: wazuh_node_type == 'master'
+  notify: Restart wazuh-manager
+
 - name: Start services
   ansible.builtin.systemd_service:
     name: "{{ item }}"
