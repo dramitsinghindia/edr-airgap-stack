@@ -1,0 +1,139 @@
+import os
+import shutil
+import subprocess
+import textwrap
+import xml.etree.ElementTree as ET
+
+import pytest
+
+from edrctl import bandwidth, policy
+from edrctl.errors import PolicyError
+
+
+def write(p, text):
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(textwrap.dedent(text))
+
+
+@pytest.fixture
+def pdir(tmp_path):
+    d = tmp_path / "policies"
+    write(d / "global.yml", """
+        name: global
+        settings:
+          telemetry.level: standard
+          agent.eps: 100
+          fim.realtime: ["C:\\\\Windows\\\\System32\\\\drivers\\\\etc", "/etc"]
+          labels: {org: drdo}
+        locked: [fim.realtime]
+    """)
+    write(d / "regions/sms1.yml", """
+        settings:
+          bandwidth.cap_kbps: 16
+          agent.eps: 50
+        locked: [agent.eps]
+    """)
+    write(d / "groups/loc01-lowbw.yml", """
+        region: sms1
+        settings:
+          telemetry.level: minimal
+          labels: {site: loc01}
+    """)
+    return d
+
+
+def test_inheritance_and_sources(pdir):
+    eff = policy.resolve(pdir)["loc01-lowbw"]
+    s = eff["settings"]
+    assert s["telemetry.level"] == "minimal" and eff["sources"]["telemetry.level"] == "group:loc01-lowbw"
+    assert s["agent.eps"] == 50 and eff["sources"]["agent.eps"] == "region:sms1"
+    assert s["labels"] == {"org": "drdo", "site": "loc01"}
+    assert s["bandwidth.cap_kbps"] == 16
+
+
+def test_locked_override_rejected(pdir):
+    write(pdir / "groups/rogue.yml", """
+        region: sms1
+        settings: {agent.eps: 900}
+    """)
+    with pytest.raises(PolicyError, match="locked by region:sms1"):
+        policy.resolve(pdir)
+
+
+def test_global_lock_applies_to_regions(pdir):
+    write(pdir / "regions/sms1.yml", "settings: {fim.realtime: []}\n")
+    with pytest.raises(PolicyError, match="locked by global"):
+        policy.resolve(pdir)
+
+
+@pytest.mark.parametrize("bad,msg", [
+    ("settings: {telemetry.level: verbose}", "telemetry.level"),
+    ("settings: {agent.eps: 5000}", "1..1000"),
+    ("settings: {agent.eps: true}", "integer"),
+    ("settings: {no.such: 1}", "unknown setting"),
+    ("color: red", "unknown top-level"),
+])
+def test_validation(pdir, bad, msg):
+    write(pdir / "groups/bad.yml", "region: sms1\n" + bad + "\n")
+    with pytest.raises(PolicyError, match=msg):
+        policy.resolve(pdir)
+
+
+def test_render_is_wellformed_wazuh_xml(pdir, tmp_path):
+    policy.render(pdir, tmp_path / "out")
+    text = (tmp_path / "out/loc01-lowbw/agent.conf").read_text()
+    root = ET.fromstring("<root>" + text + "</root>")
+    blocks = root.findall("agent_config")
+    assert {b.get("os") for b in blocks} == {None, "Windows", "Linux", "FreeBSD", "Darwin"}
+    assert root.find("agent_config/client_buffer/events_per_second").text == "50"
+    win = [b for b in blocks if b.get("os") == "Windows"][0]
+    sec = [lf for lf in win.findall("localfile") if lf.find("location").text == "Security"][0]
+    assert "EventID=4625" in sec.find("query").text          # minimal level keeps key events only
+    assert not any(lf.find("location").text.endswith("PowerShell/Operational") for lf in win.findall("localfile"))
+
+
+def test_budget_low_bandwidth_location():
+    b = bandwidth.budget(link_kbps=64, cap_kbps=16, endpoints=14, level="minimal")
+    assert b.ok(), b
+    assert b.max_endpoints >= 14
+    over = bandwidth.budget(link_kbps=64, cap_kbps=16, endpoints=14, level="full")
+    assert not over.ok()
+    with pytest.raises(ValueError):
+        bandwidth.budget(64, 128, 1)
+    assert round(bandwidth.transfer_hours(10, 32), 2) == 0.69
+
+
+def test_shaper_scripts_syntax():
+    relay = bandwidth.render_relay("eth0", 16)
+    sms = bandwidth.render_sms("ens192", [{"name": "loc01", "relay_ip": "10.1.1.10", "cap_kbps": 16},
+                                          {"name": "loc02", "relay_ip": "10.1.2.10", "cap_kbps": 48}])
+    for script in (relay, sms):
+        subprocess.run(["sh", "-n"], input=script, text=True, check=True)
+    with pytest.raises(ValueError):
+        bandwidth.render_relay("eth0; rm -rf /", 16)
+    with pytest.raises(ValueError):
+        bandwidth.render_sms("eth0", [{"relay_ip": "not-an-ip"}])
+
+
+def _netns_ok():
+    if os.geteuid() != 0 or not shutil.which("ip") or not shutil.which("tc"):
+        return False
+    r = subprocess.run(["ip", "netns", "add", "edrprobe"], capture_output=True, check=False)
+    subprocess.run(["ip", "netns", "del", "edrprobe"], capture_output=True, check=False)
+    return r.returncode == 0
+
+
+@pytest.mark.skipif(not _netns_ok(), reason="needs root, iproute2 and network namespaces")
+def test_shaper_applies_in_kernel():
+    ns = "edrshape"
+    subprocess.run(["ip", "netns", "add", ns], check=True)
+    try:
+        subprocess.run(["ip", "-n", ns, "link", "add", "veth0", "type", "veth", "peer", "name", "veth1"], check=True)
+        for script in (bandwidth.render_relay("veth0", 16),
+                       bandwidth.render_sms("veth0", [{"name": "a", "relay_ip": "10.0.0.2", "cap_kbps": 16}])):
+            subprocess.run(["ip", "netns", "exec", ns, "sh", "-s"], input=script, text=True, check=True)
+            out = subprocess.run(["ip", "netns", "exec", ns, "tc", "class", "show", "dev", "veth0"],
+                                 capture_output=True, text=True, check=True).stdout
+            assert "rate 16Kbit" in out
+    finally:
+        subprocess.run(["ip", "netns", "del", ns], check=False)
