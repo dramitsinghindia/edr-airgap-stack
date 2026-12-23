@@ -25,7 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with: { python-version: "3.12" }
+        with: { python-version: "3.13" }   # docs/edrctl-reference.md is generated with 3.13
       - name: Tools
         run: |
           pip install ruff==0.16.9 yamllint shellcheck-py ansible-core ansible-lint jinja2 pyyaml defusedxml
@@ -33,7 +33,7 @@ jobs:
       - name: Python (ruff)
         run: |
           (cd edrctl && ruff check src tests)
-          ruff check --select E,F,W,B --line-length 150 lab tests
+          ruff check --select E,F,W,B --line-length 150 lab tests tools/gen_cli_reference.py
       - name: Shell (shellcheck)
         run: |
           shellcheck -s sh configs/wazuh/active-response/isolate-host configs/wazuh/active-response/edr-response \
@@ -55,6 +55,10 @@ jobs:
           sed 's|/certs/|/tmp/hc/|g; s|bind 10.30.0.10|bind 127.0.0.1|' relay/haproxy.cfg > /tmp/hc/relay.cfg
           sed 's|/certs/|/tmp/hc/|g' sms1/haproxy.cfg > /tmp/hc/sms.cfg
           haproxy -c -f /tmp/hc/relay.cfg && haproxy -c -f /tmp/hc/sms.cfg
+      - name: Documentation generated from code is current
+        run: |
+          python3 tools/gen_cli_reference.py --check
+          python3 tools/gen_compliance.py && git diff --exit-code docs/compliance-matrix.md docs/compliance-matrix.csv
       - name: Ansible
         run: |
           cd ansible
