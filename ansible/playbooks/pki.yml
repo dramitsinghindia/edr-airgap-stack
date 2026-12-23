@@ -39,7 +39,8 @@
              | selectattr('parent_sms', 'equalto', item) | list
              + groups['relays'] | map('extract', hostvars)
              | selectattr('standby_sms', 'defined') | selectattr('standby_sms', 'equalto', item) | list }}
-        sans: "{{ (['IP:' ~ hostvars[item].ansible_host, 'DNS:edr-relay'] + (served | map(attribute='ansible_host') | unique | map('regex_replace', '^', 'IP:') | list)) | join(' ') }}"
+        relay_ips: "{{ served | map(attribute='ansible_host') | unique | map('regex_replace', '^', 'IP:') | list }}"
+        sans: "{{ (['IP:' ~ hostvars[item].ansible_host, 'DNS:edr-relay'] + relay_ips) | join(' ') }}"
       ansible.builtin.command: sh {{ script }} issue {{ pki }} {{ hostvars[item].wazuh_node_name }}-enroll server 825 {{ sans }}
       args: { creates: "{{ pki }}/{{ hostvars[item].wazuh_node_name }}-enroll.pem" }
       loop: "{{ groups['sms'] }}"
