@@ -22,7 +22,7 @@ sources:
   - {type: http, component: wazuh-packages, version: 4.14.12, url: "https://packages.wazuh.com/4.x/macos/wazuh-agent-4.14.12-1.intel64.pkg"}
   - {type: http, component: wazuh-packages, version: 4.14.12, url: "https://packages.wazuh.com/4.x/macos/wazuh-agent-4.14.12-1.arm64.pkg"}
   - {type: http, component: wazuh-packages, version: 7.10.2, url: "https://packages.wazuh.com/4.x/yum/filebeat-oss-7.10.2-x86_64.rpm"}
-  - {type: http, component: wazuh-packages, version: 7.10.2, url: "https://packages.wazuh.com/4.x/apt/pool/main/f/filebeat/filebeat-oss_7.10.2_amd64.deb", dest: filebeat-oss-7.10.2-amd64.deb}
+  - {type: http, component: wazuh-packages, version: 7.10.2, url: "https://packages.wazuh.com/4.x/apt/pool/main/f/filebeat/filebeat-oss-7.10.2-amd64.deb", dest: filebeat-oss-7.10.2-amd64.deb}
   - {type: http, component: wazuh-packages, version: "0.4", url: "https://packages.wazuh.com/4.x/filebeat/wazuh-filebeat-0.4.tar.gz"}
   - {type: http, component: wazuh-packages, version: 4.14.12, url: "https://raw.githubusercontent.com/wazuh/wazuh/v4.14.12/extensions/elasticsearch/7.x/wazuh-template.json"}
   - {type: http, component: wazuh-packages, version: key, url: "https://packages.wazuh.com/key/GPG-KEY-WAZUH"}
@@ -78,7 +78,7 @@ sources:
       python3 -c 'import zipfile,sys; z=zipfile.ZipFile("/tmp/Sysmon.zip"); [z.extract(n, sys.argv[1]) for n in ("Sysmon64.exe","Sysmon.exe","Sysmon64a.exe") if n in z.namelist()]' "$EDR_COMPONENT_DIR"
 
   # ---------------- Falco 0.45.2 (container hosts) and its rules
-  - {type: http, component: falco, version: 0.45.2, url: "https://download.falco.org/packages/deb/stable/falco_0.45.2_amd64.deb"}
+  - {type: http, component: falco, version: 0.45.2, url: "https://download.falco.org/packages/deb/stable/falco-0.45.2-x86_64.deb"}
   - {type: http, component: falco, version: 0.45.2, url: "https://download.falco.org/packages/rpm/falco-0.45.2-x86_64.rpm"}
 
   # ---------------- this repository: configs, installers, edrctl wheel, IOC lists

@@ -161,7 +161,7 @@ fi
 
 if [ "$CONTAINERS" -eq 1 ]; then
   log "Falco (container host)"
-  if [ "$FAM" = deb ]; then fetch "falco/falco_${FALCO_VERSION:-0.45.2}_${DEB_ARCH}.deb" "$TMP/falco.deb"; run apt-get install -y "$TMP/falco.deb"
+  if [ "$FAM" = deb ]; then fetch "falco/falco-${FALCO_VERSION:-0.45.2}-${RPM_ARCH}.deb" "$TMP/falco.deb"; run apt-get install -y "$TMP/falco.deb"
   else fetch "falco/falco-${FALCO_VERSION:-0.45.2}-${RPM_ARCH}.rpm" "$TMP/falco.rpm"; run dnf install -y "$TMP/falco.rpm"; fi
   run mkdir -p /etc/falco/config.d /var/log/falco
   fetch "edr-config/falco/falco.edr.yaml" "$TMP/falco.edr.yaml"
