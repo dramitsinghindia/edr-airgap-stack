@@ -12,3 +12,4 @@ secrets/
 *.pem
 !**/tests/**/*.pem
 lab/.state/
+lab/.artifacts/

@@ -25,7 +25,8 @@ case "$NORM" in *'"extra_args":['*'"release"'*) COMMAND=delete ;; esac
 if [ "$COMMAND" = "add" ] && [ -z "${1:-}" ]; then
   # Stateful AR handshake: tell execd which key identifies this action, wait for continue/abort.
   printf '%s\n' '{"version":1,"origin":{"name":"isolate-host","module":"active-response"},"command":"check_keys","parameters":{"keys":["edr-isolation"]}}'
-  read -r REPLY || REPLY=""
+  # execd answers within milliseconds when it tracks the key; API-triggered runs may not answer at all.
+  if command -v timeout >/dev/null 2>&1; then REPLY=$(timeout 10 head -n 1 || true); else read -r REPLY || REPLY=""; fi
   case "$REPLY" in *'"abort"'*) log "action=isolate status=skipped reason=already-isolated"; exit 0 ;; esac
 fi
 

@@ -1,0 +1,73 @@
+#!/bin/sh
+# End-to-end test run of the EDR stack lab. Used by CI (.github/workflows/ci.yml) and by hand:
+#   lab/run-e2e.sh            build, start, test, collect logs, tear down
+#   KEEP=1 lab/run-e2e.sh     leave the lab running afterwards
+# Needs: docker compose v2, python3 with edrctl + jinja2 + pytest, gpg, ssh-keygen, openssl.
+set -eu
+cd "$(dirname "$0")"
+LAB=$(pwd)
+STATE="$LAB/.state"
+ART=${ARTIFACTS_DIR:-$LAB/.artifacts}
+mkdir -p "$STATE" "$ART"
+export COMPOSE_PROJECT_NAME=edrlab
+DC="docker compose -f $LAB/docker-compose.yml"
+
+log() { printf '\n==> %s\n' "$*"; }
+
+# 1. staging signing key (stands in for the purchaser's offline signing key)
+if [ ! -f "$STATE/trust/edr-signing.gpg" ]; then
+  log "creating lab signing key"
+  mkdir -p "$STATE/gnupg" "$STATE/trust"; chmod 700 "$STATE/gnupg"
+  gpg --homedir "$STATE/gnupg" --batch --pinentry-mode loopback --passphrase '' \
+      --quick-gen-key "EDR Lab Signing <signing@edr.lab>" ed25519 sign 30d
+  gpg --homedir "$STATE/gnupg" --export > "$STATE/trust/edr-signing.gpg"
+fi
+
+log "rendering configuration from production templates"
+python3 "$LAB/render.py"
+
+log "building images"
+$DC --profile agents build
+
+log "starting infrastructure"
+$DC up -d
+
+wait_for() { # wait_for <seconds> <description> <command...>
+  t=$1; d=$2; shift 2; i=0
+  until "$@" >/dev/null 2>&1; do
+    i=$((i + 5)); [ $i -ge "$t" ] && { echo "timeout waiting for $d"; return 1; }; sleep 5
+  done; echo "ready: $d (${i}s)"
+}
+wait_for 300 indexer curl -fsk -u admin:SecretPassword https://127.0.0.1:9200/_cluster/health
+wait_for 300 "wazuh API" curl -fsk -u 'wazuh-wui:MyS3cr37P450r.*-' -X POST https://127.0.0.1:55000/security/user/authenticate
+wait_for 300 "cluster workers" sh -c "$DC exec -T master /var/ossec/bin/cluster_control -l | grep -q sms1 && $DC exec -T master /var/ossec/bin/cluster_control -l | grep -q sms2"
+
+log "creating agent group from rendered policy"
+python3 "$LAB/tests/lab.py" create-group loc01-lowbw "$STATE/shared/loc01-lowbw/agent.conf"
+
+log "starting endpoints"
+$DC --profile agents up -d agent1 agent2
+
+rc=0
+log "running end-to-end tests"
+python3 -m pytest "$LAB/tests" -v --junitxml="$ART/e2e-junit.xml" -o cache_dir="$STATE/.pytest" || rc=$?
+
+log "collecting logs to $ART"
+$DC --profile agents logs --no-color > "$ART/compose.log" 2>&1 || true
+for s in master sms1 sms2; do
+  $DC exec -T "$s" cat /var/ossec/logs/ossec.log > "$ART/$s-ossec.log" 2>/dev/null || true
+  $DC exec -T "$s" cat /var/ossec/logs/alerts/alerts.json > "$ART/$s-alerts.json" 2>/dev/null || true
+done
+for a in agent1 agent2; do
+  $DC exec -T "$a" cat /var/ossec/logs/ossec.log > "$ART/$a-ossec.log" 2>/dev/null || true
+  $DC exec -T "$a" cat /var/ossec/logs/active-responses.log > "$ART/$a-ar.log" 2>/dev/null || true
+  $DC exec -T "$a" cat /var/log/velociraptor-client.log > "$ART/$a-velociraptor.log" 2>/dev/null || true
+done
+$DC exec -T velo1 sh -c 'cat /data/frontend.log /data/forwarder.log' > "$ART/velo1.log" 2>/dev/null || true
+cp "$STATE"/bandwidth-*.json "$ART/" 2>/dev/null || true
+
+if [ "${KEEP:-0}" != "1" ]; then
+  log "tearing down"
+  $DC --profile agents down -v --remove-orphans
+fi
+exit $rc

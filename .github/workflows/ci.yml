@@ -1,0 +1,137 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      keep_logs:
+        description: Upload full lab logs even on success
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Tools
+        run: |
+          pip install ruff yamllint shellcheck-py ansible-core ansible-lint jinja2 pyyaml defusedxml
+          sudo apt-get update -q && sudo apt-get install -y -q libxml2-utils haproxy
+      - name: Python (ruff)
+        run: |
+          ruff check --config edrctl/pyproject.toml edrctl/src edrctl/tests
+          ruff check --select E,F,W,B --line-length 150 lab tests
+      - name: Shell (shellcheck)
+        run: |
+          shellcheck -s sh configs/wazuh/active-response/isolate-host configs/wazuh/active-response/edr-response \
+            deploy/pki/edr-pki.sh lab/run-e2e.sh lab/images/*/entrypoint.sh
+          find agents -name '*.sh' -print0 | xargs -0 -r shellcheck
+      - name: XML (rules, Sysmon)
+        run: |
+          xmllint --noout configs/wazuh/rules/*.xml configs/sysmon/*.xml
+      - name: YAML
+        run: yamllint -c .yamllint.yml .
+      - name: Render lab config and check HAProxy
+        run: |
+          pip install ./edrctl
+          sudo apt-get install -y -q openssh-client
+          python3 lab/render.py
+          mkdir -p /tmp/hc && cd lab/.state
+          cat pki/sms1.pem pki/sms1-key.pem > /tmp/hc/tunnel.bundle.pem
+          cp pki/root-ca.pem pki/relay-loc01.bundle.pem /tmp/hc/
+          sed 's|/certs/|/tmp/hc/|g; s|bind 10.30.0.10|bind 127.0.0.1|' relay/haproxy.cfg > /tmp/hc/relay.cfg
+          sed 's|/certs/|/tmp/hc/|g' sms1/haproxy.cfg > /tmp/hc/sms.cfg
+          haproxy -c -f /tmp/hc/relay.cfg && haproxy -c -f /tmp/hc/sms.cfg
+      - name: Ansible
+        run: |
+          cd ansible
+          ansible-playbook -i inventories/production/hosts.yml playbooks/site.yml --syntax-check
+          ansible-lint --offline playbooks/ roles/
+
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        python: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ matrix.python }}" }
+      - name: System packages
+        run: sudo apt-get update -q && sudo apt-get install -y -q rsync gnupg nftables iproute2 iputils-ping openssl
+      - name: Install edrctl
+        run: pip install "./edrctl[test]"
+      - name: edrctl tests
+        run: cd edrctl && python -m pytest -q
+      - name: Kernel-level tests (netns, nftables, tc) as root
+        run: sudo -E env "PATH=$PATH" python -m pytest -q -rs tests edrctl/tests/test_policy_bandwidth.py
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: PSScriptAnalyzer
+        shell: pwsh
+        run: |
+          Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
+          $files = Get-ChildItem -Recurse -Include *.ps1 -Path configs, agents
+          $issues = $files | ForEach-Object { Invoke-ScriptAnalyzer -Path $_.FullName -Severity Error }
+          $issues | Format-Table -AutoSize
+          if ($issues) { exit 1 }
+      - name: Quarantine and restore (edr-response.ps1)
+        shell: pwsh
+        run: |
+          $ossec = "${env:ProgramFiles(x86)}\ossec-agent"
+          New-Item -ItemType Directory -Force "$ossec\active-response" | Out-Null
+          $f = "$env:TEMP\edr-test.bin"; Set-Content $f 'EDR-QUARANTINE-TEST'
+          ./configs/wazuh/active-response/edr-response.ps1 -Action quarantine -Target $f
+          if (Test-Path $f) { throw 'file not quarantined' }
+          $q = Get-ChildItem "$ossec\quarantine\*.q" | Select-Object -First 1
+          if ((Get-Content $q.FullName -Raw) -match 'EDR-QUARANTINE-TEST') { throw 'quarantine not encrypted' }
+          ./configs/wazuh/active-response/edr-response.ps1 -Action restore -Target $q.BaseName
+          if ((Get-Content $f -Raw).Trim() -ne 'EDR-QUARANTINE-TEST') { throw 'restore failed' }
+          Get-Content "$ossec\active-response\active-responses.log"
+      - name: Windows installer (dry run)
+        shell: pwsh
+        run: ./agents/windows/Install-EDRAgent.ps1 -Relay 10.30.0.10 -Group ci -EnrollmentPassword x -SourcePath $env:TEMP -WhatIf
+
+  e2e:
+    needs: [unit]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Prepare host
+        run: |
+          sudo sysctl -w vm.max_map_count=262144
+          sudo apt-get update -q && sudo apt-get install -y -q gnupg openssh-client
+          pip install ./edrctl jinja2 pytest pyyaml
+          docker compose version
+      - name: Run end-to-end lab
+        env:
+          ARTIFACTS_DIR: ${{ github.workspace }}/e2e-artifacts
+        run: lab/run-e2e.sh
+      - name: Upload lab logs and measurements
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-artifacts
+          path: e2e-artifacts/
+          retention-days: 14

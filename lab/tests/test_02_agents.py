@@ -1,0 +1,32 @@
+"""Endpoints enrol through the relay tunnel, land on their region's SMS and get group policy."""
+from lab import Api, sh, wait
+
+
+def _active(name):
+    a = Api().agent(name)
+    return a if a and a["status"] == "active" else None
+
+
+def test_agents_enrolled_and_active_via_relay():
+    for name in ("agent1", "agent2"):
+        a = wait(lambda n=name: _active(n), 600, what=f"{name} active")
+        assert a["node_name"] == "sms1", a
+        assert "loc01-lowbw" in a.get("group", []), a
+
+
+def test_agent_connects_to_relay_only():
+    out = sh("agent1", "grep -E 'Connected to the server|Connected to enrollment service' /var/ossec/logs/ossec.log").stdout
+    assert "10.30.0.10" in out, out
+
+
+def test_group_policy_applied():
+    def synced():
+        return sh("agent1", "grep -c 'events_per_second>50<' /var/ossec/etc/shared/agent.conf", check=False).stdout.strip() == "1"
+    wait(synced, 600, what="group agent.conf on agent1")
+    conf = sh("agent1", "cat /var/ossec/etc/shared/agent.conf").stdout
+    assert 'key="edr.telemetry">minimal<' in conf and 'key="site">loc01<' in conf
+
+
+def test_agent_version_reported():
+    a = Api().agent("agent1")
+    assert a["version"].endswith("4.14.12"), a

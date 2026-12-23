@@ -75,7 +75,8 @@ try {
         if ($Action -eq 'add') {
             [Console]::Out.WriteLine('{"version":1,"origin":{"name":"isolate-host","module":"active-response"},"command":"check_keys","parameters":{"keys":["edr-isolation"]}}')
             [Console]::Out.Flush()
-            $reply = [Console]::In.ReadLine()
+            $pending = [Console]::In.ReadLineAsync()
+            $reply = if ($pending.Wait(10000)) { $pending.Result } else { '' }
             if ($reply -match '"abort"') { Write-ArLog 'action=isolate status=skipped reason=already-isolated'; exit 0 }
         }
     }

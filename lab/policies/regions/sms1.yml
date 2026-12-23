@@ -1,0 +1,3 @@
+settings:
+  bandwidth.cap_kbps: 32
+  agent.eps: 50

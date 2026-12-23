@@ -1,0 +1,55 @@
+# Wazuh indexer (OpenSearch) node configuration. Rendered by Ansible and lab/render.py.
+network.host: "{{ indexer_bind | default('0.0.0.0') }}"
+node.name: "{{ indexer_node_name }}"
+cluster.name: "{{ indexer_cluster_name | default('edr-indexer') }}"
+{% if indexer_nodes | length == 1 %}
+discovery.type: single-node
+{% else %}
+cluster.initial_master_nodes:
+{% for n in indexer_nodes %}
+  - "{{ n }}"
+{% endfor %}
+discovery.seed_hosts:
+{% for n in indexer_seed_hosts | default(indexer_nodes) %}
+  - "{{ n }}"
+{% endfor %}
+{% endif %}
+node.max_local_storage_nodes: "3"
+path.data: /var/lib/wazuh-indexer
+path.logs: /var/log/wazuh-indexer
+{% if indexer_snapshot_path | default('') %}
+# Snapshot repository for DR replication and backups (spec 2.9, 8.12)
+path.repo: ["{{ indexer_snapshot_path }}"]
+{% endif %}
+plugins.security.ssl.http.pemcert_filepath: ${OPENSEARCH_PATH_CONF}/certs/node.pem
+plugins.security.ssl.http.pemkey_filepath: ${OPENSEARCH_PATH_CONF}/certs/node-key.pem
+plugins.security.ssl.http.pemtrustedcas_filepath: ${OPENSEARCH_PATH_CONF}/certs/root-ca.pem
+plugins.security.ssl.transport.pemcert_filepath: ${OPENSEARCH_PATH_CONF}/certs/node.pem
+plugins.security.ssl.transport.pemkey_filepath: ${OPENSEARCH_PATH_CONF}/certs/node-key.pem
+plugins.security.ssl.transport.pemtrustedcas_filepath: ${OPENSEARCH_PATH_CONF}/certs/root-ca.pem
+plugins.security.ssl.http.enabled: true
+plugins.security.ssl.transport.enforce_hostname_verification: false
+plugins.security.ssl.transport.resolve_hostname: false
+plugins.security.ssl.http.enabled_ciphers:
+  - "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384"
+  - "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384"
+  - "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"
+  - "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256"
+plugins.security.ssl.http.enabled_protocols:
+  - "TLSv1.2"
+  - "TLSv1.3"
+plugins.security.authcz.admin_dn:
+  - "{{ pki_dn_prefix | default('CN=') }}admin{{ pki_dn_suffix | default(',OU=EDR,O=EDR,C=IN') }}"
+plugins.security.check_snapshot_restore_write_privileges: true
+plugins.security.enable_snapshot_restore_privilege: true
+plugins.security.nodes_dn:
+{% for n in indexer_nodes %}
+  - "CN={{ n }}{{ pki_dn_suffix | default(',OU=EDR,O=EDR,C=IN') }}"
+{% endfor %}
+plugins.security.restapi.roles_enabled:
+  - "all_access"
+  - "security_rest_api_access"
+plugins.security.allow_default_init_securityindex: true
+plugins.security.audit.type: internal_opensearch
+cluster.routing.allocation.disk.threshold_enabled: true
+compatibility.override_main_response_version: true

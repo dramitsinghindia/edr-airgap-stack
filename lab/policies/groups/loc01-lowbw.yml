@@ -1,0 +1,6 @@
+region: sms1
+description: Location 01, 64 kbps link
+settings:
+  telemetry.level: minimal
+  inventory.interval: 6h
+  labels: {site: loc01}

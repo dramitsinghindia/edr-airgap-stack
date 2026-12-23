@@ -1,0 +1,92 @@
+<!--
+  Wazuh agent base configuration (all operating systems). Rendered by the installers,
+  Ansible (roles/agent_linux) and the lab. Group-level settings (telemetry level, EPS,
+  FIM paths, inventory intervals) come from the centralized agent.conf that
+  `edrctl policy render` produces, so this file stays small and stable.
+  Failover order (spec 2.4, 2.10): location relay -> standby relay -> SMS direct.
+-->
+<ossec_config>
+  <client>
+{% for srv in agent_servers %}
+    <server>
+      <address>{{ srv }}</address>
+      <port>1514</port>
+      <protocol>tcp</protocol>
+      <max_retries>5</max_retries>
+      <retry_interval>10</retry_interval>
+    </server>
+{% endfor %}
+    <config-profile>{{ agent_profile | default('edr') }}</config-profile>
+    <notify_time>{{ agent_notify_time | default(60) }}</notify_time>
+    <time-reconnect>{{ agent_time_reconnect | default(300) }}</time-reconnect>
+    <auto_restart>yes</auto_restart>
+    <crypto_method>aes</crypto_method>
+    <enrollment>
+      <enabled>yes</enabled>
+      <manager_address>{{ agent_servers[0] }}</manager_address>
+      <port>1515</port>
+{% if agent_name | default('') %}
+      <agent_name>{{ agent_name }}</agent_name>
+{% endif %}
+      <groups>{{ agent_group }}</groups>
+{% if enrollment_password | default('') %}
+      <authorization_pass_path>{{ agent_install_dir }}/etc/authd.pass</authorization_pass_path>
+{% endif %}
+{% if agent_server_ca | default('') %}
+      <server_ca_path>{{ agent_server_ca }}</server_ca_path>
+{% endif %}
+      <delay_after_enrollment>20</delay_after_enrollment>
+    </enrollment>
+  </client>
+
+  <!-- Local buffer when the link is down (spec 4.11). Group agent.conf sets the EPS cap. -->
+  <client_buffer>
+    <disabled>no</disabled>
+    <queue_size>{{ agent_queue_size | default(20000) }}</queue_size>
+    <events_per_second>{{ agent_eps | default(100) }}</events_per_second>
+  </client_buffer>
+
+  <logging>
+    <log_format>plain</log_format>
+  </logging>
+
+  <active-response>
+    <disabled>no</disabled>
+    <ca_store>{{ 'wpk_root.pem' if agent_os == 'windows' else 'etc/wpk_root.pem' }}</ca_store>
+    <ca_verification>yes</ca_verification>
+  </active-response>
+
+  <!-- Self-test marker file for acceptance tests (rule 100001) -->
+  <localfile>
+    <log_format>syslog</log_format>
+    <location>{{ agent_selftest_log }}</location>
+  </localfile>
+  <localfile>
+    <log_format>syslog</log_format>
+    <location>{{ agent_install_dir }}/{{ 'active-response/active-responses.log' if agent_os == 'windows' else 'logs/active-responses.log' }}</location>
+  </localfile>
+{% if agent_os == 'linux' %}
+  <!-- Debian/Ubuntu and RHEL/SUSE system logs; a missing file is only a warning -->
+  <localfile>
+    <log_format>syslog</log_format>
+    <location>/var/log/syslog</location>
+  </localfile>
+  <localfile>
+    <log_format>syslog</log_format>
+    <location>/var/log/messages</location>
+  </localfile>
+  <localfile>
+    <log_format>syslog</log_format>
+    <location>/var/log/auth.log</location>
+  </localfile>
+  <localfile>
+    <log_format>syslog</log_format>
+    <location>/var/log/secure</location>
+  </localfile>
+{% elif agent_os == 'freebsd' %}
+  <localfile>
+    <log_format>syslog</log_format>
+    <location>/var/log/messages</location>
+  </localfile>
+{% endif %}
+</ossec_config>

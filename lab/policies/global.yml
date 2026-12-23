@@ -1,0 +1,8 @@
+name: global
+description: Lab copy of the production global policy
+settings:
+  telemetry.level: standard
+  agent.eps: 100
+  fim.realtime: ["/etc", "/srv/data"]
+  labels: {org: lab}
+locked: [fim.realtime]
