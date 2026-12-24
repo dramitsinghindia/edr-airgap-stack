@@ -1,5 +1,5 @@
 # Hand-managed inventory: Linux endpoints deployed with playbooks/agents-linux.yml.
-# Each host needs agent_relay (its location relay IP) and agent_group (the location name).
+# Each host needs agent_relay (its location relay IP); agent_group is optional (the relay reports it).
 all:
   children:
     linux_endpoints:

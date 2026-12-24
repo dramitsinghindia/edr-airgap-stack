@@ -2,11 +2,14 @@
 
 For the people who configure, run and use Kavach EDR, the air-gapped EDR system: the **EDR administrator** (plans and
 deploys the estate, keeps it healthy), the **update officer** (moves signed updates across the air gap),
-**SOC analysts** (watch alerts, investigate, respond) and **regional administrators** (look after one SMS
-and its locations).
+**SOC analysts** (watch alerts, investigate, respond), **regional administrators** (look after one SMS
+and its locations) and **site technicians** (install endpoints).
 
-Command details are in the [edrctl reference](edrctl-reference.md); design background in
-[architecture.md](architecture.md) and [decisions.md](decisions.md).
+New to the system? Start with the [quick start](quick-start.md). Site staff who only install endpoints need the
+one-page [endpoint installation guide](endpoint-installation-guide.md). Short answers and a glossary are in the
+[FAQ](faq.md); every document is listed in the [documentation index](README.md). Command details are in the
+[edrctl reference](edrctl-reference.md); design background in [architecture.md](architecture.md) and
+[decisions.md](decisions.md).
 
 **Names used in this manual.** Kavach EDR is built from open-source components. Users see the product
 names; administrators occasionally need the component names (log files, service names, upstream
@@ -48,15 +51,15 @@ The product name, short code and artwork are set in `deployment/deployment.yml` 
 
 ```
  staging PC (outside) --USB/diode--> GLOBAL ------------------------------- INDEXER x1 or x3+
-   builds signed bundles             Wazuh master, dashboard, content repo       alert store
+   builds signed bundles             manager, console, update repository         alert store
                                         |  cluster + content pull
                          +--------------+--------------+
                        SMS 1          SMS 2   ...    SMS n        (any number, one per region)
-                 Wazuh worker, Velociraptor, tunnel endpoint, content repo
+                 manager, hunting server, tunnel endpoint, update repository
                          |  TLS 1.3 mutual-auth tunnel, capped per location
                   relay (one per location): tunnel + update cache + traffic cap
                          |  LAN
-                  endpoints: Wazuh agent, Sysmon, Velociraptor, Defender / ClamAV, Falco
+                  endpoints: agent, response agent, Sysmon (Windows), Defender / ClamAV, Falco
 ```
 
 * **Endpoints** talk only to their location's **relay**. The relay carries all EDR traffic of the location
@@ -76,9 +79,10 @@ The product name, short code and artwork are set in `deployment/deployment.yml` 
 | EDR administrator | offline admin host (inside the air gap) | `deployment/deployment.yml`, `edrctl plan`, `policies/`, Ansible |
 | Update officer | staging PC, then the Global node | `edrctl bundle build`, `playbooks/offline-update.yml`, `edrctl repo` |
 | SOC analyst | console (`https://<global>`), hunting console of each region (`https://<sms>:8889`) | alerts, active response, hunts |
-| Regional administrator | own SMS and its relays | dashboard (own region only), `edrctl repo status`, `tc -s class show` |
+| Site technician | endpoints at one location | the installer file from the relay ([endpoint installation guide](endpoint-installation-guide.md)) |
+| Regional administrator | own SMS and its relays | console (own region only), `edrctl repo status`, `tc -s class show` |
 
-Accounts: dashboard users and roles are managed in the dashboard (Security → Internal users / Roles, or
+Accounts: console users and roles are managed in the console (Security → Internal users / Roles, or
 LDAP/SAML, see [security-hardening.md](security-hardening.md)). A regional role restricts a user to alerts
 with `agent.labels.edr.region: <smsN>`.
 
@@ -94,7 +98,8 @@ generated from it. Change the file, check it, render, deploy.
 ```sh
 edrctl plan check  deployment/deployment.yml          # validate and show the derived plan
 edrctl plan render deployment/deployment.yml \
-       --inventory ansible/inventories/production --policies policies --report docs/deployment-plan.md
+       --inventory ansible/inventories/production --policies policies --report docs/deployment-plan.md \
+       --configs configs
 git diff                                                  # review what changes
 cd ansible && ansible-playbook playbooks/site.yml --ask-vault-pass
 ```
@@ -110,7 +115,7 @@ cd ansible && ansible-playbook playbooks/site.yml --ask-vault-pass
 | `branding.logo`, `branding.mark` | Wide logo (about 300 x 70) and square mark, SVG or PNG, at most 1 MB, path relative to the deployment file | stock artwork |
 | `branding.report_logo` | PNG or JPG logo for PDF reports | `logo` if it is a PNG |
 | `branding.report_header`, `branding.report_footer` | PDF report header (3 lines of 40 characters) and footer (2 lines of 50) | product name |
-| `global.address` | Global node (Wazuh master, dashboard, content repository) | required |
+| `global.address` | Global node (central manager, console, update repository) | required |
 | `dr.address` | DR node; leave out for no DR | none |
 | `indexers` | Indexer node addresses (or `{name, address}`): **1** node for small estates, **3 or more** for production. Two is refused (no quorum). With 3+ nodes every alert is kept twice. | required |
 | `sms` | List of `{name, address[, host][, capacity_endpoints]}`: **any number of Site Management Servers**, at least one. `host` is the Ansible host name (default `edr-<name>`); `capacity_endpoints` overrides the default capacity for that SMS (bigger hardware, bigger number). | required |
@@ -277,19 +282,19 @@ endpoints with that group name.
 | `labels` | Extra labels on every alert of the group (e.g. `site`, `owner`) | - |
 
 `edrctl policy render --policy-dir policies --out build/wazuh-groups` shows the effective settings and
-where each came from (`effective.json`). The Ansible Wazuh role renders and uploads them; agents receive
+where each came from (`effective.json`). The Ansible manager role (`roles/wazuh_manager`) renders and uploads them; agents receive
 a new group configuration on their next check-in and restart once to apply it.
 
 ## 5. Deploying
 
 The step-by-step procedure is in [deployment-runbook.md](deployment-runbook.md). In short:
 
-1. Fill `deployment/deployment.yml` and `locations.csv`; `edrctl plan check`; `edrctl plan render`.
+1. Fill `deployment/deployment.yml` and `locations.csv`; `edrctl plan check`; `edrctl plan render ... --configs configs`.
 2. Fill the secrets (`group_vars/all/vault.yml`, encrypt with `ansible-vault`).
 3. `ansible-playbook playbooks/pki.yml` (internal CA and every certificate).
 4. Import the first full bundle on Global ([section 10](#10-offline-updates)).
 5. `ansible-playbook playbooks/site.yml`: indexers, Global, each SMS, relays, DR.
-6. Install endpoints ([section 6](#6-installing-and-managing-endpoints)).
+6. Install endpoints with the one-file installers from the relays ([section 6](#6-installing-and-managing-endpoints)).
 7. Acceptance tests from [poc-atp.md](poc-atp.md).
 
 ## 6. Installing and managing endpoints
@@ -304,7 +309,7 @@ OS matrix of the specification (Table 4A).
 | Platform | File | Command |
 |---|---|---|
 | Windows, Windows Server | `KavachEDR-Setup.exe` | Interactive: run it and enter the relay address and password. Silent (GPO startup script, SCCM, Intune): `KavachEDR-Setup.exe /S /RELAY=10.101.1.5 /PASSWORDFILE=\\dc\edr$\authd.pass` |
-| Linux x86-64 / ARM64 (Debian/Ubuntu and RHEL-family) | `kavach-edr-agent-linux-x86_64.run` / `-linux-aarch64.run` | `sudo sh kavach-edr-agent-linux-x86_64.run --relay 10.101.1.5 --password-file authd.pass`; add `--containers` on Docker/Kubernetes hosts. Ansible: hosts in `endpoints.yml` with `agent_relay`, then `playbooks/agents-linux.yml` |
+| Linux x86-64 / ARM64 (Debian/Ubuntu and RHEL-family) | `kavach-edr-agent-linux-x86_64.run` / `-linux-aarch64.run` | `sudo sh kavach-edr-agent-linux-x86_64.run --relay 10.101.1.5 --password-file authd.pass`; add `--containers` on Docker/Kubernetes hosts. Ansible: hosts in `endpoints.yml` with `agent_relay` (optionally `agent_group`), then `playbooks/agents-linux.yml` |
 | macOS | `kavach-edr-agent-macos.run` | `sudo sh kavach-edr-agent-macos.run --relay ... --password-file ...` through MDM, with a PPPC profile granting Full Disk Access to the agent and `/usr/local/sbin/kavach-responder` |
 | FreeBSD | `kavach-edr-agent-freebsd-amd64.run` | `sh kavach-edr-agent-freebsd-amd64.run --relay ... --password-file ...` (the agent package comes from the internal pkg mirror) |
 | Kubernetes | - | Falco DaemonSet with `agents/kubernetes/falco-values.yaml`; the Linux installer on each node |
@@ -326,11 +331,15 @@ publisher" prompt in interactive use.
 maintenance window (GPO/SCCM, or `agents-linux.yml`); it upgrades in place and keeps the endpoint's
 identity. The file crosses each WAN link once, with the bundle.
 
-**Moving an endpoint to another location**: run the installer again with the new relay, or change its group in
-the dashboard (Agents → agent → Groups) and its relay address in `ossec.conf`.
+**Moving an endpoint to another location**: run the installer again with the new relay (it picks up
+the new location group from that relay).
 
-**Removing an endpoint**: uninstall the packages, then delete the agent in the dashboard (Agents →
-Remove) so it no longer shows as disconnected.
+**Removing an endpoint**: follow the removal steps in the
+[endpoint installation guide](endpoint-installation-guide.md#remove), then delete the agent in the console
+(Agents → Remove) so it no longer shows as disconnected.
+
+**Step-by-step instructions for site staff** (what to download, commands, checks and common problems) are
+in the [endpoint installation guide](endpoint-installation-guide.md); it can be printed and handed out.
 
 **Finding machines without EDR**: `edrctl report unmanaged` against an Active Directory or CMDB export
 ([section 12](#12-reports-audit-and-health)).
@@ -347,7 +356,7 @@ Open the console at `https://<global-address>` and sign in.
 * **Vulnerability detection**: CVEs per endpoint from the offline vulnerability feed.
 * **Configuration assessment**: CIS benchmark results per endpoint.
 
-**Severity.** Wazuh levels 0-15; this system's detections use:
+**Severity.** Alert levels run from 0 to 15; this system's detections use:
 
 | Level | Meaning | Examples |
 |---|---|---|
@@ -367,7 +376,7 @@ incident ([section 8](#8-responding-to-an-incident)).
 
 | Action | How | What happens on the endpoint |
 |---|---|---|
-| **Isolate** | Dashboard: Agents → agent → Active response → `isolate-host` (Windows endpoints: `win-isolate-host`) | Host firewall blocks all traffic except to its relay and SMS, so the EDR stays connected. Alert 100700. |
+| **Isolate** | Console: Agents → agent → Active response → `isolate-host` (Windows endpoints: `win-isolate-host`) | Host firewall blocks all traffic except to its relay and SMS, so the EDR stays connected. Alert 100700. |
 | **Release** | Same command with the argument `release` | Previous firewall state restored. Alert 100701. |
 | **Kill the process / quarantine the file named in an alert** | Automatic for the rule groups below; or run `kill-process` / `quarantine-file` (Windows: `win-edr-response`) on that alert | Process ended, or file encrypted (AES-256) into the quarantine store where it cannot run. Alert 100702. |
 | **Kill or quarantine anything else** | Hunting console of the region → the endpoint → shell artifact (`Linux.Sys.BashShell`, `Windows.System.PowerShell`) running `edr-response kill <pid\|path>` / `edr-response quarantine <path>` (Windows: `edr-response.ps1 -Action quarantine -Target <path>`) | Same as above, logged in the endpoint's `active-responses.log` and alerted |
@@ -396,7 +405,7 @@ Release early as above when the endpoint is clean.
 isolate or quarantine) on matches.
 
 **Typical ransomware case:** alert 100300/100101 → endpoint isolated automatically → confirm in the
-dashboard → hunt for the same hash in the region ([section 9](#9-threat-hunting-and-forensics)) → collect
+console → hunt for the same hash in the region ([section 9](#9-threat-hunting-and-forensics)) → collect
 triage data → reimage or clean → release.
 
 ## 9. Threat hunting and forensics
@@ -427,7 +436,8 @@ Full procedure: [offline-updates.md](offline-updates.md). Daily routine of the u
 3. **Test:** `... -e bundle_id=<id> -e promote_to=test`; check the test endpoints.
 4. **Roll out:** `... -e promote_to=prod`, then per region `... -e promote_to=prod -e site=sms1` etc.
 5. SMS pull within 30 minutes; relays pull in their transfer window at their sync limit; endpoints update
-   from their relay (Defender every 4 hours, ClamAV via freshclam, Wazuh vulnerability feed on Global).
+   from their relay (Defender every 4 hours, ClamAV via freshclam, vulnerability feed on Global). Each bundle
+   also refreshes the installer files at `http://<relay>:8080/agent/`; run them again to upgrade agents.
 
 Check progress anywhere with `edrctl repo status --root /srv/edr-repo`. Undo with
 `edrctl repo rollback --channel prod [--site smsN]` on Global; tiers follow on their next sync.
@@ -460,19 +470,23 @@ without editing the plan: `edrctl bandwidth budget --link-kbps 64 --cap-kbps 16 
 | Machines with no EDR agent | `edrctl report unmanaged --api ... --inventory ad-computers.csv` |
 | Planned capacity and budgets | `docs/deployment-plan.md` (regenerated by `edrctl plan render`) |
 | Specification compliance | `docs/compliance-matrix.md` |
-| Scheduled PDF/CSV reports | dashboard → Reporting / Explore → Reporting |
+| Scheduled PDF/CSV reports | console → Reporting / Explore → Reporting (PDF reports carry the configured logo, header and footer) |
 | Who imported, promoted, rolled back or rejected an update | `edrctl audit verify /srv/edr-repo/audit.log` (detects any tampering), `edrctl audit export ... > audit.csv` |
-| Who did what in the console | dashboard → Security → Audit logs (OpenSearch audit log) |
-| Platform health | dashboard → Server management → Status / Cluster; `/var/ossec/bin/cluster_control -l` on Global |
+| Who did what in the console | console → Security → Audit logs (indexer audit log) |
+| Platform health | console → Server management → Status / Cluster; `/var/ossec/bin/cluster_control -l` on Global |
 
 ## 13. Troubleshooting
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
+| Windows setup exits with code 2 | `/RELAY=` or the password option missing | Give both ([section 6](#6-installing-and-managing-endpoints)) |
+| Windows setup exits with code 1 | The installation step failed | Read `C:\ProgramData\Kavach EDR\setup.log` |
+| Installer says "package damaged" | Incomplete or altered download | Download the file again from `http://<relay>:8080/agent/` |
+| Installer says "the relay publishes no location" | The relay has no `region/location.json` (relay playbook not run since this feature) | `ansible-playbook playbooks/relays.yml --limit relay-<location>`, or pass `/GROUP=` / `--group` |
 | New endpoints at a new location fail to enroll ("Unable to verify server certificate" in the agent's `ossec.log`) | The SMS enrollment certificate does not yet name the new relay | Re-issue enrollment certificates ([3.4](#34-growing-and-changing-the-estate)) |
 | Endpoint enrolls but stays "never connected" | Relay tunnel down, or the relay cannot reach its SMS on 11514-11515/18000 | On the relay: `systemctl status haproxy`, `journalctl -u haproxy`; firewall between relay and SMS |
 | SMS log: `Agent key already in use` repeating | The endpoint reconnected while its old connection was still open, typically after a congested link | Clears by itself within about a minute; if frequent, the location is over budget: [section 11](#11-bandwidth) |
-| Console shows "Timeout executing API request" for an action, but the action happened | The SMS confirms delivery to the endpoint over the slow location link | The API allows 60 s (`configs/wazuh/api/api.yaml`, applied by the Wazuh role); if it still times out, the location link is congested ([11](#11-bandwidth)) |
+| Console shows "Timeout executing API request" for an action, but the action happened | The SMS confirms delivery to the endpoint over the slow location link | The API allows 60 s (`configs/wazuh/api/api.yaml`, applied by the manager role); if it still times out, the location link is congested ([11](#11-bandwidth)) |
 | Alerts from one location arrive late | Cap reached (`overlimits` growing on class 1:10) | Lower telemetry/eps or raise the cap ([11](#11-bandwidth)) |
 | Endpoint cannot download updates from the relay (HTTP 403/404) | Request from outside the location LAN, or no bundle published yet | Check `lan` in the plan; `edrctl repo status` on the relay |
 | `edrctl sync` prints `skipped: outside transfer window` | Normal outside the window | Wait, or run with `--force` |
@@ -480,7 +494,7 @@ without editing the plan: `edrctl bandwidth budget --link-kbps 64 --cap-kbps 16 
 | `edrctl repo import` rejected a bundle | Wrong signing key, damaged media, or a delta whose base bundle is missing | `edrctl audit export` shows the reason; import the full archive |
 | `edrctl plan check` refuses the plan | See [3.3](#33-what-the-planner-checks) | |
 | CI fails "Deployment plan ... match it" | A generated file was edited by hand, or render was not re-run | Run `edrctl plan render` and commit the result |
-| Dashboard shows no data from an SMS | Filebeat on the SMS cannot reach the indexer | On the SMS: `filebeat test output`; certificates in `/etc/filebeat/certs` |
+| Console shows no data from an SMS | Filebeat on the SMS cannot reach the indexer | On the SMS: `filebeat test output`; certificates in `/etc/filebeat/certs` |
 | Hunt results do not appear as alerts | Forwarder on the SMS stopped | `systemctl status velociraptor-forwarder`; `/var/log/edr/velociraptor-events.json` growing |
 | Defender signatures old on a Windows endpoint | Scheduled task cannot reach the relay | `C:\ProgramData\EDR\defender-update.log`; task `Defender update` in the product's task folder (e.g. `\Kavach EDR\`) |
 | Response agent not running on an endpoint | Service stopped, or the relay unreachable on port 8000 | Windows/Linux: service `<short>-responder` (e.g. `kavach-responder`); macOS `com.<short>.responder`; FreeBSD `<short>_responder` |
@@ -531,12 +545,12 @@ rules above refine them where both match.
 |---|---|---|---|
 | Endpoint | Relay | 1514, 1515 | Wazuh events, enrollment |
 | Endpoint | Relay | 8000 | Velociraptor |
-| Endpoint | Relay | 8080 | Updates (HTTP, files verified against the signed manifest) |
+| Endpoint | Relay | 8080 | Updates and installer files (HTTP, files verified against checksums) |
 | Relay | SMS | 11514, 11515, 18000 | Encrypted tunnel (mutual TLS) |
 | Relay / SMS | SMS / Global | 22 | Update pull (SSH, read-only) |
 | SMS | Global | 1516 | Wazuh cluster |
 | SMS, Global | Indexer | 9200 | Alerts |
-| Analysts | Global | 443, 55000 | Dashboard, API |
+| Analysts | Global | 443, 55000 | Console, manager API |
 | Analysts | SMS | 8889 | Velociraptor GUI |
 
 ### Scheduled jobs

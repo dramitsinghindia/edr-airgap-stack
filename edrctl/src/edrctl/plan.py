@@ -677,7 +677,7 @@ def render(p: Plan, src: str, inventory_dir: Path | None = None, policy_dir: Pat
         ep = inv / "endpoints.yml"
         if not ep.exists():
             ep.write_text("# Hand-managed inventory: Linux endpoints deployed with playbooks/agents-linux.yml.\n"
-                          "# Each host needs agent_relay (its location relay IP) and agent_group (the location name).\n"
+                          "# Each host needs agent_relay (its location relay IP); agent_group is optional (the relay reports it).\n"
                           "all:\n  children:\n    linux_endpoints:\n      hosts: {}\n")
             written.append(ep)
     if policy_dir:

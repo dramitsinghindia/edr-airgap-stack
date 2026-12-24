@@ -22,6 +22,15 @@ server {
     # ClamAV freshclam private mirror (PrivateMirror http://<relay>:8080/clamav)
     location /clamav/ { alias {{ edr_repo_root | default('/srv/edr-repo') }}/published/prod/clamav/; }
 
+    # single-file agent installers: a browsable list for site technicians (file names only)
+    location /agent/ {
+        limit_except GET HEAD { deny all; }
+{% for net in relay_allowed_networks | default(['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16']) %}
+        allow {{ net }};
+{% endfor %}
+        deny all;
+        autoindex on;
+    }
     location / {
         limit_except GET HEAD { deny all; }
 {% for net in relay_allowed_networks | default(['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16']) %}

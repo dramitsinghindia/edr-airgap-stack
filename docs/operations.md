@@ -3,7 +3,7 @@
 ## Daily
 
 * Import and roll out the day's bundle - [offline-updates.md](offline-updates.md).
-* Review alerts level 10+ in the Wazuh dashboard; hunt hits arrive as rule 100801.
+* Review alerts of level 10 and above in the console (`https://<global>`); hunt hits arrive as rule 100801.
 * `edrctl report fleet --api https://<master>:55000 --ca .pki/root-ca.pem --target-version 4.14.12 --stale-days 3`
 * `edrctl report unmanaged --api ... --inventory ad-computers.csv` (export: `Get-ADComputer -Filter * -Properties IPv4Address | Select Name,IPv4Address | Export-Csv ad-computers.csv`).
 
@@ -11,13 +11,14 @@
 
 | Action | How |
 |---|---|
-| Isolate an endpoint (keeps relay/SMS path) | Dashboard > Active response, or `PUT /active-response?agents_list=<id>` with `{"command": "!isolate-host"}` (Windows: `!isolate-host.cmd`) |
+| Isolate an endpoint (keeps relay/SMS path) | Console > Agents > agent > Active response, or `PUT /active-response?agents_list=<id>` with `{"command": "!isolate-host"}` (Windows: `!isolate-host.cmd`) |
 | Release | Same, with `"arguments": ["release"]` |
-| Kill process / quarantine file | `!edr-response` with `"arguments": ["kill"]` / `["quarantine"]`, or Velociraptor remediation artifacts |
+| Kill the process / quarantine the file named in an alert | Automatic for the rule groups below, or `kill-process` / `quarantine-file` (Windows `win-edr-response`) run on that alert |
+| Kill or quarantine anything else | Hunting console > endpoint > shell artifact running `edr-response kill <pid\|path>` / `edr-response quarantine <path>` |
 | Restore from quarantine | On the endpoint: `edr-response restore <id>` (Linux) / `edr-response.ps1 -Action restore -Target <id>` |
 | Block a hash everywhere | Add to an IOC CSV in `staging/feeds/`, ship in the next bundle; rules 100200/100203 alert and auto-quarantine |
-| Live IOC sweep | Velociraptor (regional GUI) > Hunt > `Custom.EDR.IOCSweep` with the IOC CSV |
-| Forensic collection | Velociraptor `Windows.KapeFiles.Targets`, `Generic.Collectors.File`, memory acquisition |
+| Live IOC sweep | Hunting console of each region > Hunt > `Custom.EDR.IOCSweep` with the IOC CSV |
+| Forensic collection | Hunting console: `Windows.KapeFiles.Targets`, `Generic.Collectors.File`, memory acquisition |
 
 Automatic playbooks: alerts in group `edr_auto_isolate` (ransomware behaviour, LSASS access, IOC process hits)
 isolate the endpoint for 24 h; `edr_auto_quarantine` (ClamAV detections, IOC file writes) quarantine the file.
@@ -31,8 +32,9 @@ whose control class is constantly at its ceiling needs a lower telemetry level o
 
 ## Agent upgrades
 
-See [offline-updates.md#agent-upgrades](offline-updates.md#agent-upgrades). Wazuh agents of an older minor version keep
-working with the 4.14 manager; upgrade in waves by group.
+Run the new single-file installer from the relay (`/agent/`) again, in waves by location group; see
+[offline-updates.md#agent-upgrades](offline-updates.md#agent-upgrades). Agents of an older 4.x minor version keep
+working with the 4.14 manager meanwhile.
 
 ## Disaster recovery
 

@@ -15,7 +15,8 @@ does **not** meet, and the realistic options.
 | 2.17 (part) | Alerts and telemetry share the Wazuh channel | Lower telemetry level (and EPS) on slow links keeps alert latency low. |
 | 2.26 (part) | Two hops use product AES framing instead of TLS (agent->relay on the LAN; master<->worker) | LAN segment is local; master<->worker can run inside an IPsec/WireGuard tunnel where policy requires TLS-equivalent. |
 | 3.2 / 5.2 (part) | No machine-learning engine on Linux, macOS, FreeBSD | Behaviour rules (auditd + Wazuh), ClamAV, YARA hunts. |
-| 4.1 | Several cooperating agents, not one | All are deployed and configured by one installer per OS and managed from one console. |
+| 4.1 | Several cooperating agents run as separate services | One installer file per platform deploys and configures all of them in one step; one console manages them. |
+| 4.7 (part) | No MSI package | The setup .exe works with GPO startup scripts, SCCM/MECM and Intune; an MSI wrapper can be added for GPO software installation. |
 
 Commercial clauses (section 9: hardware, licences, OEM support, MAF, references, MITRE evaluations) do not apply to
 an in-house open-source build; they are marked N/A in the matrix.

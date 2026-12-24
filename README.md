@@ -76,14 +76,13 @@ CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on every push:
 
 ## Start here
 
-1. [docs/user-manual.md](docs/user-manual.md): configuring, deploying, operating, responding, updating, troubleshooting.
-2. [docs/architecture.md](docs/architecture.md): how the tiers fit, data flows, ports.
-3. [deployment/deployment.yml](deployment/deployment.yml) and [docs/deployment-plan.md](docs/deployment-plan.md): the configuration and what it plans.
-4. [docs/compliance-matrix.md](docs/compliance-matrix.md): each specification clause, Met / Partial / Gap, how, evidence.
-5. [docs/deployment-runbook.md](docs/deployment-runbook.md): from bare VMs to enrolled endpoints.
-6. [docs/offline-updates.md](docs/offline-updates.md): the daily update procedure.
-7. [docs/edrctl-reference.md](docs/edrctl-reference.md): every `edrctl` command.
-8. [docs/decisions.md](docs/decisions.md) and [docs/gaps.md](docs/gaps.md): why each choice was made; what the stack does not do.
+1. [docs/quick-start.md](docs/quick-start.md): see it working in the lab; the production path in ten steps.
+2. [docs/user-manual.md](docs/user-manual.md): configuring, deploying, operating, responding, updating, troubleshooting.
+3. [docs/endpoint-installation-guide.md](docs/endpoint-installation-guide.md): one page for site staff who install endpoints.
+4. [docs/README.md](docs/README.md): every document, by role.
+5. [docs/faq.md](docs/faq.md): short answers and a glossary.
+6. [docs/compliance-matrix.md](docs/compliance-matrix.md) and [docs/gaps.md](docs/gaps.md): each specification clause, and what the system does not do.
+7. [CHANGELOG.md](CHANGELOG.md): what is in this release.
 
 ## Versions
 
