@@ -2,18 +2,20 @@
 # Install / upgrade the EDR agent stack on a Linux endpoint from its location relay (spec 2.5, 4.7, 4.9).
 # Product and service names come from the bundle (edr-config/branding.json, set in deployment.yml).
 #
-#   install-edr-agent.sh --relay 10.101.1.5 --group loc001-lowbw --password-file /path/authd.pass \
-#                        [--standby-relay IP] [--sms IP] [--name HOST] [--containers] [--no-clamav] [--dry-run]
+#   install-edr-agent.sh --relay 10.101.1.5 --password-file /path/authd.pass \
+#                        [--group LOCATION] [--standby-relay IP] [--sms IP] [--name HOST] [--containers]
+#                        [--no-clamav] [--source DIR] [--dry-run]
+# Normally run by the single-file package (<short>-edr-agent-linux-<arch>.run), which passes --source.
 #
 # Everything is fetched from http://<relay>:8080/ (the verified, published bundle): no internet,
 # and packages are not pulled across the WAN once per endpoint. Supports RHEL/Rocky/Alma/Oracle
 # 8-10, Ubuntu 20.04-24.04, Debian 11-13, SLES 12/15 (spec Table 4A). No reboot required.
 set -eu
-RELAY="" STANDBY="" SMS="" GROUP="" PASSFILE="" NAME="" CONTAINERS=0 CLAMAV=1 DRY=0
+RELAY="" STANDBY="" SMS="" GROUP="" PASSFILE="" NAME="" CONTAINERS=0 CLAMAV=1 DRY=0 SOURCE=""
 WAZUH_VERSION=${WAZUH_VERSION:-4.14.12}
 VELO_VERSION=${VELO_VERSION:-0.77.4}
 
-usage() { sed -n '2,10p' "$0"; exit 2; }
+usage() { sed -n '2,12p' "$0"; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --relay) RELAY=$2; shift 2 ;;
@@ -24,12 +26,13 @@ while [ $# -gt 0 ]; do
     --name) NAME=$2; shift 2 ;;
     --containers) CONTAINERS=1; shift ;;
     --no-clamav) CLAMAV=0; shift ;;
+    --source) SOURCE=$2; shift 2 ;;
     --dry-run) DRY=1; shift ;;
     -h|--help) usage ;;
     *) echo "unknown option $1" >&2; usage ;;
   esac
 done
-[ -n "$RELAY" ] && [ -n "$GROUP" ] && [ -n "$PASSFILE" ] || usage
+[ -n "$RELAY" ] && [ -n "$PASSFILE" ] || usage
 [ "$(id -u)" -eq 0 ] || { echo "run as root" >&2; exit 1; }
 BASE="http://$RELAY:8080"
 run() { if [ "$DRY" -eq 1 ]; then echo "+ $*"; else "$@"; fi; }
@@ -54,7 +57,10 @@ TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 # The relay serves the signed manifest of the published bundle; every bundle file fetched
 # below is checked against it (region files under region/ are installed by Ansible on the relay).
 MANIFEST="$TMP/manifest.json"
-if [ "$DRY" -eq 0 ]; then
+if [ -n "$SOURCE" ]; then
+  # single-file package: components and their checksum manifest are embedded (checked on extraction)
+  MANIFEST="$SOURCE/manifest.json"
+elif [ "$DRY" -eq 0 ]; then
   curl -fsS -o "$MANIFEST" "$BASE/manifest.json"
   curl -fsS -o "$MANIFEST.asc" "$BASE/manifest.json.asc"
   curl -fsS -o "$TMP/trust.gpg" "$BASE/region/edr-signing.gpg"
@@ -66,9 +72,16 @@ if [ "$DRY" -eq 0 ]; then
 fi
 
 fetch() { # fetch <relative-url> <dest>; bundle files must match the signed manifest
-  run curl -fsS --retry 5 --retry-delay 10 -o "$2" "$BASE/$1"
+  case "$1" in
+    region/*) run curl -fsS --retry 5 --retry-delay 10 -o "$2" "$BASE/$1" ;;   # per-location files: always the relay
+    *) if [ -n "$SOURCE" ]; then
+         [ -f "$SOURCE/payload/$1" ] || { echo "$1 is not in the package" >&2; exit 1; }
+         run cp "$SOURCE/payload/$1" "$2"
+       else run curl -fsS --retry 5 --retry-delay 10 -o "$2" "$BASE/$1"; fi ;;
+  esac
   [ "$DRY" -eq 1 ] && return 0
   case "$1" in region/*) return 0 ;; esac
+  [ -n "$SOURCE" ] && return 0          # package files were checksum-verified when the package was extracted
   want=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["files"].get("payload/"+sys.argv[2],{}).get("sha256",""))' "$MANIFEST" "$1" 2>/dev/null || true)
   [ -n "$want" ] || { echo "$1 is not part of the signed bundle" >&2; exit 1; }
   got=$(sha256sum "$2" | cut -d' ' -f1)
@@ -76,16 +89,32 @@ fetch() { # fetch <relative-url> <dest>; bundle files must match the signed mani
 }
 
 # Product branding from the signed bundle (older bundles have none: the defaults stay)
-if [ "$DRY" -eq 0 ] && python3 -c 'import json,sys; sys.exit("payload/edr-config/branding.json" not in json.load(open(sys.argv[1]))["files"])' "$MANIFEST" 2>/dev/null; then
-  fetch edr-config/branding.json "$TMP/branding.json"
-  brand() { sed -n "s/^ *\"$1\": *\"\([^\"]*\)\".*/\1/p" "$TMP/branding.json"; }
+BRANDF=""
+if [ -n "$SOURCE" ] && [ -f "$SOURCE/payload/edr-config/branding.json" ]; then
+  BRANDF="$SOURCE/payload/edr-config/branding.json"
+elif [ "$DRY" -eq 0 ] && [ -z "$SOURCE" ] && python3 -c 'import json,sys; sys.exit("payload/edr-config/branding.json" not in json.load(open(sys.argv[1]))["files"])' "$MANIFEST" 2>/dev/null; then
+  fetch edr-config/branding.json "$TMP/branding.json"; BRANDF="$TMP/branding.json"
+fi
+if [ -n "$BRANDF" ]; then
+  brand() { sed -n "s/^ *\"$1\": *\"\([^\"]*\)\".*/\1/p" "$BRANDF"; }
   PRODUCT=$(brand product_name); SHORT=$(brand short_name)
 fi
 case "$SHORT" in ""|*[!a-z0-9]*) SHORT=edr ;; esac
 [ -n "$PRODUCT" ] || PRODUCT=EDR
 RESPONDER="$SHORT-responder"           # response and forensics agent (Velociraptor client)
 
-log "Wazuh agent $WAZUH_VERSION ($FAM/$ARCH) from relay $RELAY"
+# Location group (and standby relay) published by the relay: region/location.json
+if [ -z "$GROUP" ] || [ -z "$STANDBY" ]; then
+  if [ "$DRY" -eq 0 ] && curl -fsS -o "$TMP/location.json" "$BASE/region/location.json" 2>/dev/null; then
+    loc() { sed -n "s/^ *\"$1\": *\"\([^\"]*\)\".*/\1/p" "$TMP/location.json"; }
+    [ -n "$GROUP" ] || GROUP=$(loc group)
+    [ -n "$STANDBY" ] || STANDBY=$(loc standby_relay)
+  fi
+  [ -n "$GROUP" ] || [ "$DRY" -eq 1 ] || { echo "no --group given and the relay publishes no location" >&2; exit 1; }
+fi
+log "relay $RELAY, location group ${GROUP:-(from relay)}"
+
+log "agent $WAZUH_VERSION ($FAM/$ARCH) from ${SOURCE:+the package}${SOURCE:-relay $RELAY}"
 if [ "$FAM" = deb ]; then
   fetch "wazuh-packages/wazuh-agent_${WAZUH_VERSION}-1_${DEB_ARCH}.deb" "$TMP/agent.deb"
   run env WAZUH_MANAGER="$RELAY" apt-get install -y "$TMP/agent.deb"

@@ -13,3 +13,5 @@ secrets/
 !**/tests/**/*.pem
 lab/.state/
 lab/.artifacts/
+agent-packages/
+edrctl/build/

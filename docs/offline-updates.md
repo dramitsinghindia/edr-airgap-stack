@@ -13,6 +13,7 @@ gpg --quick-gen-key "EDR Bundle Signing <edr-signing@purchaser>" ed25519 sign 2y
 gpg --export <KEYID> > .pki/edr-signing.gpg          # goes to every tier via Ansible (roles/edr_repo)
 gpg --recv-keys 0572F28B4EF19A043F4CBBE0B22A7FB19CB6CFA1   # Velociraptor release key (vendor check)
 pip install ./edrctl cvdupdate jinja2
+apt install nsis osslsigncode                               # builds the single-file agent installers
 ```
 
 Daily:
@@ -69,7 +70,9 @@ Rollback: `edrctl repo rollback --channel prod [--site sms1]` on the Global node
 
 ## Agent upgrades
 
-New agent packages arrive in the bundle like any other content. Upgrade by re-running the installer from the relay
-(GPO/SCCM for Windows, `ansible-playbook playbooks/agents-linux.yml` for Linux) during the maintenance window; the
-package crosses each WAN link once. Wazuh's console upgrade (WPK) also works but sends the package across the WAN to
+Every bundle carries freshly built single-file installers (`agent/` in the payload, served by each relay at
+`/agent/`). Upgrade by running the new file again during the maintenance window (GPO/SCCM for Windows,
+`ansible-playbook playbooks/agents-linux.yml` for Linux); it upgrades in place. The file crosses each WAN link once.
+To sign the Windows setup with the organisation's code-signing certificate, set `EDR_CODESIGN_PFX` and
+`EDR_CODESIGN_PASSWORD_FILE` before `edrctl bundle build`. Wazuh's console upgrade (WPK) also works but sends the package across the WAN to
 every agent; use it only for small groups.

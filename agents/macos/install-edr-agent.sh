@@ -1,28 +1,34 @@
 #!/bin/sh
 # macOS 14 Sonoma / 15 Sequoia / 26 Tahoe endpoint install from the location relay (spec 4A.8).
-#   sudo ./install-edr-agent.sh --relay IP --group GROUP --password-file FILE [--standby-relay IP]
+#   sudo ./install-edr-agent.sh --relay IP --password-file FILE [--group LOCATION] [--standby-relay IP] [--source DIR]
+# Normally run by the single-file package (<short>-edr-agent-macos.run), which passes --source.
 # Wazuh agent (.pkg, Apple-notarised), Velociraptor client (launchd), isolation via pf anchor.
 # NGAV on macOS is Apple XProtect (built in, updated through the purchaser's macOS update process);
 # ClamAV can be added from the internal mirror if a second engine is required.
 # Deploy at scale with the purchaser's MDM; grant Full Disk Access to wazuh-agent and velociraptor
 # (installed as /usr/local/sbin/<short>-responder) through an MDM PPPC profile (docs/deployment-runbook.md).
 set -eu
-RELAY="" STANDBY="" GROUP="" PASSFILE="" VELO_VERSION=${VELO_VERSION:-0.77.4} WAZUH_VERSION=${WAZUH_VERSION:-4.14.12}
+RELAY="" STANDBY="" GROUP="" PASSFILE="" SOURCE="" VELO_VERSION=${VELO_VERSION:-0.77.4} WAZUH_VERSION=${WAZUH_VERSION:-4.14.12}
 while [ $# -gt 0 ]; do
   case "$1" in
     --relay) RELAY=$2; shift 2 ;; --standby-relay) STANDBY=$2; shift 2 ;;
     --group) GROUP=$2; shift 2 ;; --password-file) PASSFILE=$2; shift 2 ;;
-    *) sed -n '2,9p' "$0"; exit 2 ;;
+    --source) SOURCE=$2; shift 2 ;;
+    *) sed -n '2,10p' "$0"; exit 2 ;;
   esac
 done
-[ -n "$RELAY" ] && [ -n "$GROUP" ] && [ -n "$PASSFILE" ] || { sed -n '2,9p' "$0"; exit 2; }
+[ -n "$RELAY" ] && [ -n "$PASSFILE" ] || { sed -n '2,10p' "$0"; exit 2; }
 BASE="http://$RELAY:8080"
 if [ "$(uname -m)" = arm64 ]; then PKG=arm64; VA=arm64; else PKG=intel64; VA=amd64; fi
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+get() { # get <relative path> <dest>: from the package (--source) or the relay; region/* always from the relay
+  case "$1" in region/*) curl -fsS -o "$2" "$BASE/$1"; return ;; esac
+  if [ -n "$SOURCE" ]; then cp "$SOURCE/payload/$1" "$2"; else curl -fsS -o "$2" "$BASE/$1"; fi
+}
 
 # Product branding from the bundle (deployment.yml -> edr-config/branding.json); defaults otherwise
 PRODUCT="EDR" SHORT="edr"
-if curl -fsS -o "$TMP/branding.json" "$BASE/edr-config/branding.json" 2>/dev/null; then
+if get edr-config/branding.json "$TMP/branding.json" 2>/dev/null; then
   brand() { sed -n "s/^ *\"$1\": *\"\([^\"]*\)\".*/\1/p" "$TMP/branding.json"; }
   PRODUCT=$(brand product_name); SHORT=$(brand short_name)
 fi
@@ -30,7 +36,17 @@ case "$SHORT" in ""|*[!a-z0-9]*) SHORT=edr ;; esac
 [ -n "$PRODUCT" ] || PRODUCT=EDR
 RESPONDER="$SHORT-responder"; LABEL="com.$SHORT.responder"
 
-curl -fsS -o "$TMP/wazuh-agent.pkg" "$BASE/wazuh-packages/wazuh-agent-${WAZUH_VERSION}-1.${PKG}.pkg"
+# location group and standby relay published by the relay (region/location.json)
+if [ -z "$GROUP" ] || [ -z "$STANDBY" ]; then
+  if get region/location.json "$TMP/location.json" 2>/dev/null; then
+    loc() { sed -n "s/^ *\"$1\": *\"\([^\"]*\)\".*/\1/p" "$TMP/location.json"; }
+    [ -n "$GROUP" ] || GROUP=$(loc group)
+    [ -n "$STANDBY" ] || STANDBY=$(loc standby_relay)
+  fi
+  [ -n "$GROUP" ] || { echo "no --group given and the relay publishes no location" >&2; exit 1; }
+fi
+
+get "wazuh-packages/wazuh-agent-${WAZUH_VERSION}-1.${PKG}.pkg" "$TMP/wazuh-agent.pkg"
 pkgutil --check-signature "$TMP/wazuh-agent.pkg" | grep -q "signed by a developer certificate issued by Apple" || { echo "package signature check failed" >&2; exit 1; }
 echo "WAZUH_MANAGER='$RELAY' WAZUH_AGENT_GROUP='$GROUP'" > /tmp/wazuh_envs
 installer -pkg "$TMP/wazuh-agent.pkg" -target /
@@ -49,9 +65,9 @@ D=/Library/Ossec
   echo "</ossec_config>"
 } > "$D/etc/ossec.conf"
 install -m 0640 "$PASSFILE" "$D/etc/authd.pass"
-curl -fsS -o "$D/etc/root-ca.pem" "$BASE/edr-config/root-ca.pem"
+get edr-config/root-ca.pem "$D/etc/root-ca.pem"
 for f in isolate-host edr-response; do
-  curl -fsS -o "$D/active-response/bin/$f" "$BASE/edr-config/active-response/$f"; chmod 0750 "$D/active-response/bin/$f"
+  get "edr-config/active-response/$f" "$D/active-response/bin/$f"; chmod 0750 "$D/active-response/bin/$f"
 done
 grep -q 'anchor "edr_isolation"' /etc/pf.conf || echo 'anchor "edr_isolation"' >> /etc/pf.conf
 
@@ -61,7 +77,7 @@ if [ -f /Library/LaunchDaemons/com.edr.velociraptor.plist ] && [ "$LABEL" != com
   rm -f /Library/LaunchDaemons/com.edr.velociraptor.plist
 fi
 mkdir -p /usr/local/sbin "/usr/local/etc/$RESPONDER"
-curl -fsS -o "/usr/local/sbin/$RESPONDER" "$BASE/velociraptor/velociraptor-v${VELO_VERSION}-darwin-${VA}"
+get "velociraptor/velociraptor-v${VELO_VERSION}-darwin-${VA}" "/usr/local/sbin/$RESPONDER"
 chmod 0755 "/usr/local/sbin/$RESPONDER"
 curl -fsS "$BASE/region/velociraptor/client.config.yaml" | sed "s/RELAY_ADDRESS/$RELAY/g" > "/usr/local/etc/$RESPONDER/client.config.yaml"
 chmod 0600 "/usr/local/etc/$RESPONDER/client.config.yaml"

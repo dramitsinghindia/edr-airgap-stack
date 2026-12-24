@@ -11,16 +11,22 @@
   Deploy with GPO startup script, SCCM/MECM or by hand. Supports -WhatIf.
   Product and service names shown to users come from the bundle (edr-config/branding.json, set in
   deployment/deployment.yml); internal component names (WazuhSvc, Sysmon64) are kept for updates.
+  Normally run by the single-file setup (<Product>-Setup.exe), which carries every component and
+  calls this script with -SourcePath; it can also run on its own against the relay.
 .EXAMPLE
-  .\Install-EDRAgent.ps1 -Relay 10.101.1.5 -StandbyRelay 10.101.1.6 -Group loc001-lowbw -EnrollmentPassword (Get-Content \\dc\edr$\authd.pass)
+  .\Install-EDRAgent.ps1 -Relay 10.101.1.5 -EnrollmentPasswordFile \\dc\edr$\authd.pass
+.EXAMPLE
+  .\Install-EDRAgent.ps1 -Relay 10.101.1.5 -StandbyRelay 10.101.1.6 -Group loc001 -EnrollmentPassword (Get-Content \\dc\edr$\authd.pass)
 #>
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
     [Parameter(Mandatory)][string]$Relay,
     [string]$StandbyRelay = '',
     [string]$Sms = '',
-    [Parameter(Mandatory)][string]$Group,
-    [Parameter(Mandatory)][string]$EnrollmentPassword,
+    [string]$Group = '',                   # location group; read from the relay (region/location.json) when empty
+    [string]$EnrollmentPassword = '',
+    [string]$EnrollmentPasswordFile = '',  # preferred: keeps the password off the command line
+    [string]$LogFile = '',
     [string]$AgentName = $env:COMPUTERNAME,
     [string]$SourcePath = '',              # optional local/UNC copy of the published bundle (initial install from media, spec 2.5)
     [string]$WazuhVersion = '4.14.12',
@@ -30,6 +36,12 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($LogFile -and -not $WhatIfPreference) {
+    New-Item -ItemType Directory -Force -Path (Split-Path $LogFile) | Out-Null
+    Start-Transcript -Path $LogFile -Append | Out-Null
+}
+if ($EnrollmentPasswordFile) { $EnrollmentPassword = (Get-Content $EnrollmentPasswordFile -Raw).Trim() }
+if (-not $EnrollmentPassword) { throw 'enrollment password required (-EnrollmentPasswordFile or -EnrollmentPassword)' }
 $Base = "http://${Relay}:8080"
 $Work = Join-Path $env:ProgramData 'EDR'
 $Ossec = "${env:ProgramFiles(x86)}\ossec-agent"
@@ -42,7 +54,9 @@ function Write-Step([string]$m) { Write-Host "[$($Brand.product_name) install] $
 
 function Get-BundleFile([string]$Rel, [string]$Dest, [switch]$Region) {
     if (-not $PSCmdlet.ShouldProcess($Rel, 'download and verify')) { return }
-    if ($SourcePath) { Copy-Item (Join-Path $SourcePath $Rel) $Dest -Force }
+    # region files (per-location configuration) always come from the relay; everything else from the
+    # setup package (or bundle copy) when -SourcePath is given
+    if ($SourcePath -and -not $Region) { Copy-Item (Join-Path $SourcePath $Rel) $Dest -Force }
     else { Invoke-WebRequest -UseBasicParsing -Uri "$Base/$Rel" -OutFile $Dest }
     if ($Region) { return }
     $want = $script:Manifest.files."payload/$Rel".sha256
@@ -64,9 +78,9 @@ if ($PSCmdlet.ShouldProcess($Work, 'create working directories')) {
 }
 
 # ---------------------------------------------------------------- manifest
-Write-Step "relay $Relay, group $Group"
+Write-Step "relay $Relay"
 $script:Manifest = $null
-if ($PSCmdlet.ShouldProcess("$Base/manifest.json", 'fetch signed manifest')) {
+if ($PSCmdlet.ShouldProcess($(if ($SourcePath) { 'setup package manifest' } else { "$Base/manifest.json" }), 'read manifest')) {
     if ($SourcePath) { $script:Manifest = Get-Content (Join-Path $SourcePath '..\manifest.json') -Raw | ConvertFrom-Json }
     else { $script:Manifest = Invoke-RestMethod -UseBasicParsing -Uri "$Base/manifest.json" }
     # The manifest signature is verified by edrctl on every tier (Global, SMS, relay) before it is
@@ -80,6 +94,17 @@ if ($script:Manifest -and $script:Manifest.files.'payload/edr-config/branding.js
     if ($Brand.short_name -notmatch '^[a-z][a-z0-9]{1,15}$') { throw "invalid short_name in branding.json" }
     Write-Step "product: $($Brand.product_name)"
 }
+
+# Location group and standby relay published by the relay itself (roles/relay -> region/location.json)
+if (-not $Group -or -not $StandbyRelay) {
+    if ($PSCmdlet.ShouldProcess("$Base/region/location.json", 'read location')) {
+        $loc = Invoke-RestMethod -UseBasicParsing -Uri "$Base/region/location.json"
+        if (-not $Group) { $Group = [string]$loc.group }
+        if (-not $StandbyRelay -and $loc.standby_relay) { $StandbyRelay = [string]$loc.standby_relay }
+    }
+    if (-not $Group -and -not $WhatIfPreference) { throw "no -Group given and the relay publishes no location" }
+}
+Write-Step "location group: $(if ($Group) { $Group } else { '(from relay)' })"
 
 # ---------------------------------------------------------------- Wazuh agent
 Write-Step "Wazuh agent $WazuhVersion"

@@ -47,6 +47,19 @@
     - { src: "{{ edr_pki_dir }}/velociraptor/{{ parent_sms }}/client.config.yaml", dest: velociraptor/client.config.yaml }
     - { src: "{{ edr_pki_dir }}/edr-signing.gpg", dest: edr-signing.gpg }
 
+- name: Location published to installers (only the relay address and the password are then needed)
+  ansible.builtin.copy:
+    dest: /srv/edr-region/location.json
+    mode: "0644"
+    content: "{{ edr_location | to_nice_json(indent=1) }}\n"
+  vars:
+    edr_location:
+      location: "{{ location }}"
+      group: "{{ agent_group | default(location) }}"
+      relay: "{{ ansible_host }}"
+      standby_relay: "{{ standby_relay | default('') }}"
+      sms: "{{ hostvars[parent_sms].ansible_host }}"
+
 - name: Content cache site
   ansible.builtin.template:
     src: "{{ edr_configs_dir }}/nginx/relay-repo.conf.j2"

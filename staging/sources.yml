@@ -85,3 +85,11 @@ sources:
   - {type: file, component: edr-config, version: repo, path: "build/edr-config/*"}
   - {type: file, component: ioc, version: repo, path: "build/ioc/*"}
   - {type: file, component: edrctl, version: 1.0.0, path: "build/edrctl/*"}
+
+  # ---------------- single-file agent installers (built last, from the files above; needs NSIS)
+  # One file per platform; relays serve them at http://<relay>:8080/agent/. Optional code signing of
+  # the Windows setup: EDR_CODESIGN_PFX / EDR_CODESIGN_PASSWORD_FILE (see tools/build_agent_packages.py).
+  - type: command
+    component: agent
+    version: repo
+    run: python3 tools/build_agent_packages.py --payload "$EDR_COMPONENT_DIR/.." --out "$EDR_COMPONENT_DIR"

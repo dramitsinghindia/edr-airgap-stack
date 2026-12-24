@@ -33,7 +33,7 @@ jobs:
       - name: Python (ruff)
         run: |
           (cd edrctl && ruff check src tests)
-          ruff check --select E,F,W,B --line-length 150 lab tests tools/gen_cli_reference.py
+          ruff check --select E,F,W,B --line-length 150 lab tests tools/gen_cli_reference.py tools/build_agent_packages.py
       - name: Shell (shellcheck)
         run: |
           shellcheck -s sh configs/wazuh/active-response/isolate-host configs/wazuh/active-response/edr-response \
@@ -91,11 +91,28 @@ jobs:
       - name: Kernel-level tests (netns, nftables, tc) as root
         run: sudo -E env "PATH=$PATH" python -m pytest -q -rs tests edrctl/tests/test_policy_bandwidth.py
 
+  packages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - name: Tools
+        run: sudo apt-get update -q && sudo apt-get install -y -q nsis && pip install pyyaml jinja2
+      - name: Build the single-file agent packages and check the POSIX ones
+        run: sudo env "PATH=$PATH" OUT="$PWD/agent-packages" sh tests/test_agent_packages.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: agent-packages, path: agent-packages/, retention-days: 7 }
+
   windows:
     runs-on: windows-latest
+    needs: packages
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: agent-packages, path: agent-packages }
       - name: PSScriptAnalyzer
         shell: pwsh
         run: |
@@ -117,9 +134,19 @@ jobs:
           ./configs/wazuh/active-response/edr-response.ps1 -Action restore -Target $q.BaseName
           if ((Get-Content $f -Raw).Trim() -ne 'EDR-QUARANTINE-TEST') { throw 'restore failed' }
           Get-Content "$ossec\active-response\active-responses.log"
-      - name: Windows installer (dry run)
+      - name: Windows installer script (dry run)
         shell: pwsh
         run: ./agents/windows/Install-EDRAgent.ps1 -Relay 10.30.0.10 -Group ci -EnrollmentPassword x -SourcePath $env:TEMP -WhatIf
+      - name: Single-file setup (silent, what-if) and its parameter checks
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem agent-packages\*-Setup.exe | Select-Object -First 1
+          Write-Host "testing $($setup.Name), $([math]::Round($setup.Length / 1KB)) KiB"
+          $p = Start-Process $setup.FullName -ArgumentList '/S', '/RELAY=10.30.0.10', '/PASSWORD=x', '/GROUP=ci', '/WHATIF' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "silent what-if install failed: exit $($p.ExitCode)" }
+          $p = Start-Process $setup.FullName -ArgumentList '/S', '/PASSWORD=x' -Wait -PassThru
+          if ($p.ExitCode -ne 2) { throw "missing /RELAY must fail with exit 2, got $($p.ExitCode)" }
+          Write-Host 'single-file setup OK'
 
   staging-sources:
     runs-on: ubuntu-latest

@@ -294,23 +294,39 @@ The step-by-step procedure is in [deployment-runbook.md](deployment-runbook.md).
 
 ## 6. Installing and managing endpoints
 
-Every installer fetches packages from the **location relay** (`http://<relay>:8080`), checks them against
-the signed manifest, enrolls with the location's group, and sets up the relay as the only server. Supported
-versions per platform are those of the Wazuh 4.14 agent, as listed in the OS matrix of the specification
-(Table 4A).
+Each platform has **one installer file** that carries every endpoint component (agent, response agent,
+Sysmon on Windows, configuration). Download it from the location relay at `http://<relay>:8080/agent/`
+(the files arrive with every signed update bundle). The installer needs only **the relay address and the
+enrollment password**: the relay tells it the location group and standby relay, and supplies the
+per-location settings. Supported versions per platform are those of the Wazuh 4.14 agent, as listed in the
+OS matrix of the specification (Table 4A).
 
-| Platform | How |
-|---|---|
-| Windows, Windows Server | `Install-EDRAgent.ps1 -Relay <relay> -Group <location> -EnrollmentPassword <pw>` from GPO startup script or SCCM. Add `-StandbyRelay`, `-BlockUsbStorageWrite`. Try `-WhatIf` first. |
-| Linux (Debian/Ubuntu and RHEL-family distributions) | `install-edr-agent.sh --relay <relay> --group <location> --password-file <file>`; `--containers` on Docker/Kubernetes hosts. Or Ansible: add hosts to `endpoints.yml` with `agent_relay` and `agent_group`, run `playbooks/agents-linux.yml`. |
-| macOS | `agents/macos/install-edr-agent.sh` through MDM, with a PPPC profile granting Full Disk Access |
-| FreeBSD | `agents/freebsd/install-edr-agent.sh` |
-| Kubernetes | Falco DaemonSet with `agents/kubernetes/falco-values.yaml`; Wazuh agent on each node as for Linux |
+| Platform | File | Command |
+|---|---|---|
+| Windows, Windows Server | `KavachEDR-Setup.exe` | Interactive: run it and enter the relay address and password. Silent (GPO startup script, SCCM, Intune): `KavachEDR-Setup.exe /S /RELAY=10.101.1.5 /PASSWORDFILE=\\dc\edr$\authd.pass` |
+| Linux x86-64 / ARM64 (Debian/Ubuntu and RHEL-family) | `kavach-edr-agent-linux-x86_64.run` / `-linux-aarch64.run` | `sudo sh kavach-edr-agent-linux-x86_64.run --relay 10.101.1.5 --password-file authd.pass`; add `--containers` on Docker/Kubernetes hosts. Ansible: hosts in `endpoints.yml` with `agent_relay`, then `playbooks/agents-linux.yml` |
+| macOS | `kavach-edr-agent-macos.run` | `sudo sh kavach-edr-agent-macos.run --relay ... --password-file ...` through MDM, with a PPPC profile granting Full Disk Access to the agent and `/usr/local/sbin/kavach-responder` |
+| FreeBSD | `kavach-edr-agent-freebsd-amd64.run` | `sh kavach-edr-agent-freebsd-amd64.run --relay ... --password-file ...` (the agent package comes from the internal pkg mirror) |
+| Kubernetes | - | Falco DaemonSet with `agents/kubernetes/falco-values.yaml`; the Linux installer on each node |
 
-**Upgrade agents** when a bundle brings a new version: re-run the installer during the maintenance window
-(GPO/SCCM, or `agents-linux.yml`). The package crosses each WAN link once.
+File names follow the product name and short code ([branding](branding.md)). Windows setup options:
+`/RELAY=` (required), `/PASSWORDFILE=` or `/PASSWORD=` (required; the file keeps the password off the
+command line), `/GROUP=` and `/STANDBY=` (only to override what the relay says), `/WHATIF` (show what
+would be done, change nothing), `/S` (silent). Exit code 0 means installed, 2 a missing parameter, 1 a
+failed installation; the log is in `C:\ProgramData\Kavach EDR\setup.log`. The `.run` files accept
+the same options as the platform's installer script (`--help`), plus `--extract DIR` to unpack only.
 
-**Moving an endpoint to another location**: reinstall with the new relay and group, or change its group in
+Integrity: every file inside is checked against a SHA-256 list before anything runs, vendor signatures
+(Microsoft, Wazuh, Velociraptor) are checked on Windows, and the installer files themselves are covered by
+the bundle signature on their way to the relay. If the organisation has a code-signing certificate, the
+Windows setup is signed during the bundle build (`EDR_CODESIGN_PFX`); otherwise Windows shows an "unknown
+publisher" prompt in interactive use.
+
+**Upgrade agents** when a bundle brings a new version: run the new installer file again during the
+maintenance window (GPO/SCCM, or `agents-linux.yml`); it upgrades in place and keeps the endpoint's
+identity. The file crosses each WAN link once, with the bundle.
+
+**Moving an endpoint to another location**: run the installer again with the new relay, or change its group in
 the dashboard (Agents → agent → Groups) and its relay address in `ossec.conf`.
 
 **Removing an endpoint**: uninstall the packages, then delete the agent in the dashboard (Agents →

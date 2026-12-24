@@ -44,7 +44,7 @@ next signed bundle (`staging/prepare.sh` copies it).
 | Linux: agent service | unit description "Kavach EDR agent" (systemd drop-in; unit stays `wazuh-agent`) | yes |
 | Response agent (all OS) | service, binary and folder `kavach-responder` (Windows: `C:\Program Files\Kavach EDR\kavach-responder.exe`; macOS `com.kavach.responder`; FreeBSD `kavach_responder`) | yes |
 | Windows scheduled task | `\Kavach EDR\Defender update` | yes |
-| Installer messages | `[Kavach EDR install] ...` | yes |
+| Installer files and messages | `KavachEDR-Setup.exe`, `kavach-edr-agent-<platform>.run`; setup window title, file properties, `[Kavach EDR install] ...` | yes |
 | Detection rule texts | neutral wording ("Hunt: ...", "EDR agent stopped") | yes |
 | Deployment plan report | title includes the product name | yes |
 

@@ -62,24 +62,31 @@ Verify after each stage:
 
 ## 5. Endpoints
 
-**Windows** (GPO startup script, SCCM application, or by hand), per location:
+Every endpoint is installed from **one file** downloaded from its location relay,
+`http://<relay>:8080/agent/` (built into every bundle; see [user-manual.md, section 6](user-manual.md#6-installing-and-managing-endpoints)).
+Only the relay address and the enrollment password are needed.
 
-```powershell
-.\Install-EDRAgent.ps1 -Relay 10.101.1.5 -StandbyRelay 10.101.1.6 -Group loc001-lowbw `
-    -EnrollmentPassword (Get-Content \\dc\edr$\authd.pass) -BlockUsbStorageWrite
+**Windows** (GPO startup script, SCCM/MECM application, Intune, or by hand):
+
+```bat
+KavachEDR-Setup.exe /S /RELAY=10.101.1.5 /PASSWORDFILE=\\dc\edr$\authd.pass
 ```
 
-Run with `-WhatIf` first. Recommended GPOs alongside: AppLocker/WDAC (application control), device installation
-restrictions (allow by hardware ID), BitLocker To Go "deny write to unprotected drives", Windows Firewall logging,
-local admin restriction (protects the agents from removal).
+Try `/WHATIF` first on a test machine. Recommended GPOs alongside: AppLocker/WDAC (application control), device
+installation restrictions (allow by hardware ID), BitLocker To Go "deny write to unprotected drives", Windows
+Firewall logging, local admin restriction (protects the agents from removal).
 
-**Linux**: `ansible-playbook playbooks/agents-linux.yml` (inventory group `linux_endpoints` with `agent_relay`,
-`agent_group`), or `install-edr-agent.sh --relay ... --group ... --password-file ...` by hand. Container hosts add `--containers`.
+**Linux**: `sudo sh kavach-edr-agent-linux-x86_64.run --relay 10.101.1.5 --password-file authd.pass` (ARM64:
+`-linux-aarch64.run`; container hosts add `--containers`), or `ansible-playbook playbooks/agents-linux.yml` with the
+hosts in `endpoints.yml` (`agent_relay`).
 
-**macOS**: deploy `agents/macos/install-edr-agent.sh` through MDM with a PPPC profile granting Full Disk Access to
-`/Library/Ossec/bin/wazuh-agentd` and `/usr/local/bin/velociraptor`.
+**macOS**: deploy `kavach-edr-agent-macos.run` through MDM with a PPPC profile granting Full Disk Access to
+`/Library/Ossec/bin/wazuh-agentd` and `/usr/local/sbin/kavach-responder`.
 
-**FreeBSD**: `agents/freebsd/install-edr-agent.sh` (Wazuh agent from the internal pkg mirror).
+**FreeBSD**: `sh kavach-edr-agent-freebsd-amd64.run --relay ... --password-file ...` (the agent package itself comes
+from the internal pkg mirror).
+
+The scripts in `agents/` are what these files run; they can still be used on their own against a relay.
 
 ## 6. Acceptance
 
