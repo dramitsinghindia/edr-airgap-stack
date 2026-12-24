@@ -105,7 +105,7 @@ def cmd_plan_check(a):
 
 def cmd_plan_render(a):
     p = plan.from_file(Path(a.deployment))
-    for f in plan.render(p, Path(a.deployment).name, a.inventory, a.policies, a.report):
+    for f in plan.render(p, Path(a.deployment).name, a.inventory, a.policies, a.report, a.configs):
         print(f"wrote {f}")
     for w in p.warnings:
         print(f"warning: {w}")
@@ -313,15 +313,17 @@ edrctl plan check deployment/deployment.yml --json > plan.json""")
     s.set_defaults(func=cmd_plan_check)
     s = _cmd(pl, "render", "write the Ansible inventory, location policies and sizing report", """
 Check the plan, then write <inventory>/hosts.yml, <inventory>/group_vars/all/plan.yml, one policy file
-per location in <policies>/groups/ (and a region file per SMS if missing) and a Markdown sizing
-report. Generated files say so in their first line; policy files of locations no longer in the plan
-are removed. Hand-edited files (global.yml, regions/*.yml, endpoints.yml) are never overwritten.""", """
+per location in <policies>/groups/ (and a region file per SMS if missing), a Markdown sizing report,
+and with --configs the branding file the endpoint installers read (<configs>/branding.json).
+Generated files say so in their first line; policy files of locations no longer in the plan are
+removed. Hand-edited files (global.yml, regions/*.yml, endpoints.yml) are never overwritten.""", """
 edrctl plan render deployment/deployment.yml --inventory ansible/inventories/production \\
-       --policies policies --report docs/deployment-plan.md""")
+       --policies policies --report docs/deployment-plan.md --configs configs""")
     s.add_argument("deployment", help="deployment file (YAML)")
     s.add_argument("--inventory", metavar="DIR", help="Ansible inventory directory to write")
     s.add_argument("--policies", metavar="DIR", help="policy directory to write location policies into")
     s.add_argument("--report", metavar="FILE", help="Markdown sizing report to write")
+    s.add_argument("--configs", metavar="DIR", help="write branding.json (product name, service names) for the installers here")
     s.set_defaults(func=cmd_plan_render)
 
     # ---- policy ------------------------------------------------------------------------------

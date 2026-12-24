@@ -1,5 +1,6 @@
 #!/bin/sh
 # Install / upgrade the EDR agent stack on a Linux endpoint from its location relay (spec 2.5, 4.7, 4.9).
+# Product and service names come from the bundle (edr-config/branding.json, set in deployment.yml).
 #
 #   install-edr-agent.sh --relay 10.101.1.5 --group loc001-lowbw --password-file /path/authd.pass \
 #                        [--standby-relay IP] [--sms IP] [--name HOST] [--containers] [--no-clamav] [--dry-run]
@@ -32,7 +33,8 @@ done
 [ "$(id -u)" -eq 0 ] || { echo "run as root" >&2; exit 1; }
 BASE="http://$RELAY:8080"
 run() { if [ "$DRY" -eq 1 ]; then echo "+ $*"; else "$@"; fi; }
-log() { echo "[edr-install] $*"; }
+PRODUCT="EDR" SHORT="edr"
+log() { echo "[$PRODUCT install] $*"; }
 
 # shellcheck source=/dev/null
 . /etc/os-release
@@ -72,6 +74,16 @@ fetch() { # fetch <relative-url> <dest>; bundle files must match the signed mani
   got=$(sha256sum "$2" | cut -d' ' -f1)
   [ "$got" = "$want" ] || { echo "checksum mismatch for $1" >&2; exit 1; }
 }
+
+# Product branding from the signed bundle (older bundles have none: the defaults stay)
+if [ "$DRY" -eq 0 ] && python3 -c 'import json,sys; sys.exit("payload/edr-config/branding.json" not in json.load(open(sys.argv[1]))["files"])' "$MANIFEST" 2>/dev/null; then
+  fetch edr-config/branding.json "$TMP/branding.json"
+  brand() { sed -n "s/^ *\"$1\": *\"\([^\"]*\)\".*/\1/p" "$TMP/branding.json"; }
+  PRODUCT=$(brand product_name); SHORT=$(brand short_name)
+fi
+case "$SHORT" in ""|*[!a-z0-9]*) SHORT=edr ;; esac
+[ -n "$PRODUCT" ] || PRODUCT=EDR
+RESPONDER="$SHORT-responder"           # response and forensics agent (Velociraptor client)
 
 log "Wazuh agent $WAZUH_VERSION ($FAM/$ARCH) from relay $RELAY"
 if [ "$FAM" = deb ]; then
@@ -125,20 +137,25 @@ if command -v auditctl >/dev/null 2>&1; then
   run augenrules --load || true
 fi
 
-log "Velociraptor client"
+log "response agent ($RESPONDER)"
 fetch "velociraptor/velociraptor-v${VELO_VERSION}-linux-${VELO_ARCH}-musl" "$TMP/velociraptor"
-run install -m 0755 "$TMP/velociraptor" /usr/local/bin/velociraptor
+run install -m 0755 "$TMP/velociraptor" "/usr/local/bin/$RESPONDER"
 fetch "region/velociraptor/client.config.yaml" "$TMP/client.config.yaml"
-run mkdir -p /etc/velociraptor
+run mkdir -p "/etc/$RESPONDER"
 if [ "$DRY" -eq 0 ]; then
-  sed "s/RELAY_ADDRESS/$RELAY/g" "$TMP/client.config.yaml" > /etc/velociraptor/client.config.yaml
-  chmod 0600 /etc/velociraptor/client.config.yaml
-  cat > /etc/systemd/system/velociraptor-client.service <<UNIT
+  # replace the unbranded unit of earlier installs; the client keeps its identity (writeback file)
+  if [ -f /etc/systemd/system/velociraptor-client.service ] && [ "$RESPONDER" != velociraptor-client ]; then
+    systemctl disable --now velociraptor-client 2>/dev/null || true
+    rm -f /etc/systemd/system/velociraptor-client.service
+  fi
+  sed "s/RELAY_ADDRESS/$RELAY/g" "$TMP/client.config.yaml" > "/etc/$RESPONDER/client.config.yaml"
+  chmod 0600 "/etc/$RESPONDER/client.config.yaml"
+  cat > "/etc/systemd/system/$RESPONDER.service" <<UNIT
 [Unit]
-Description=Velociraptor client (EDR)
+Description=$PRODUCT response agent
 After=network-online.target
 [Service]
-ExecStart=/usr/local/bin/velociraptor --config /etc/velociraptor/client.config.yaml client --quiet
+ExecStart=/usr/local/bin/$RESPONDER --config /etc/$RESPONDER/client.config.yaml client --quiet
 Restart=always
 RestartSec=30
 Nice=10
@@ -170,8 +187,12 @@ if [ "$CONTAINERS" -eq 1 ]; then
 fi
 
 log "starting services"
+if [ "$DRY" -eq 0 ]; then   # show the product name for the agent service; its internal name stays wazuh-agent
+  mkdir -p /etc/systemd/system/wazuh-agent.service.d
+  printf '[Unit]\nDescription=%s agent\n' "$PRODUCT" > /etc/systemd/system/wazuh-agent.service.d/10-product.conf
+fi
 run systemctl daemon-reload
 run systemctl enable --now wazuh-agent
-run systemctl enable --now velociraptor-client
+run systemctl enable --now "$RESPONDER"
 [ "$CLAMAV" -eq 1 ] && { run systemctl enable --now clamav-freshclam 2>/dev/null || true; run systemctl enable --now clamav-daemon clamd@scan 2>/dev/null || true; }
 log "done - verify with: /var/ossec/bin/wazuh-control status"

@@ -68,6 +68,33 @@
   when: not velo_cfg.stat.exists
   changed_when: true
 
+- name: Responder service names from the product branding (re-applied on every run; keys are unchanged)
+  ansible.builtin.shell: |
+    set -e
+    cd /etc/velociraptor
+    velociraptor --config server.config.yaml config show --merge '{{ velo_brand | to_json }}' > server.config.yaml.new
+    if cmp -s server.config.yaml server.config.yaml.new; then rm server.config.yaml.new; exit 0; fi
+    chown velociraptor:velociraptor server.config.yaml.new
+    chmod 0600 server.config.yaml.new
+    mv server.config.yaml.new server.config.yaml
+    velociraptor --config server.config.yaml config client > client.config.yaml
+    echo CHANGED
+  args:
+    executable: /bin/sh
+  vars:
+    velo_brand:
+      Client:
+        windows_installer:
+          service_name: "{{ edr_brand.responder_service | default('edr-responder') }}"
+          service_description: "{{ edr_brand.responder_description | default('EDR response agent') }}"
+          install_path: "$ProgramFiles\\{{ edr_brand.product_name | default('EDR') }}\\{{ edr_brand.responder_service | default('edr-responder') }}.exe"
+        darwin_installer:
+          service_name: "com.{{ edr_brand.short_name | default('edr') }}.responder"
+          install_path: "/usr/local/sbin/{{ edr_brand.responder_service | default('edr-responder') }}"
+  register: velo_branded
+  changed_when: "'CHANGED' in velo_branded.stdout"
+  notify: Restart velociraptor
+
 - name: Back up server and client configuration to the control node (without them clients cannot reconnect)
   ansible.builtin.fetch:
     src: "/etc/velociraptor/{{ item }}"

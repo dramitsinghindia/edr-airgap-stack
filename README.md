@@ -1,4 +1,7 @@
-# edr-airgap-stack
+# Kavach EDR
+
+*Air-gapped endpoint detection and response (repository: edr-airgap-stack). The product name and
+artwork are configurable: see [docs/branding.md](docs/branding.md).*
 
 An enterprise EDR platform for **air-gapped networks**, built from proven open-source engines and
 the control plane they lack for this setting: signed offline updates, a regional hierarchy over
@@ -47,7 +50,7 @@ flowchart LR
 
 | Path | What it is |
 |---|---|
-| [`edrctl/`](edrctl/) | Python control plane ([command reference](docs/edrctl-reference.md)): deployment planning, signed bundles and deltas, staged channels and rollback, tiered bandwidth-capped sync with re-verification, policy inheritance with locks, IOC import (STIX/OpenIOC/CSV), shaper generator, hash-chained audit log, fleet reports. 85 tests. |
+| [`edrctl/`](edrctl/) | Python control plane ([command reference](docs/edrctl-reference.md)): deployment planning, signed bundles and deltas, staged channels and rollback, tiered bandwidth-capped sync with re-verification, policy inheritance with locks, IOC import (STIX/OpenIOC/CSV), shaper generator, hash-chained audit log, fleet reports. 98 tests. |
 | [`configs/`](configs/) | Production configuration: Wazuh manager/agent/indexer templates, MITRE-mapped rules, active-response scripts (isolate/release, kill, encrypted quarantine) for Linux, FreeBSD, macOS and Windows, HAProxy mTLS tunnel, relay cache, ClamAV, Sysmon, auditd, Falco, Velociraptor artifacts, systemd units. |
 | [`deployment/`](deployment/) | The deployment description: Global, DR, indexers, any number of SMS, bandwidth defaults, retention, and the location register (CSV). `edrctl plan` checks it and generates the inventory, location policies and [sizing report](docs/deployment-plan.md). |
 | [`ansible/`](ansible/) | Deployment of every tier from an offline admin host: PKI, indexer cluster, Global, DR, every SMS, relays, Linux endpoints, offline update import. ansible-lint production profile. |
@@ -88,6 +91,8 @@ Pinned in [VERSIONS.yml](VERSIONS.yml): Wazuh 4.14.12, Velociraptor 0.77.4, Clam
 Falco 0.45.2, Sysmon 15.3.
 
 ## Licence
+
+Components, versions and licences: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 This repository: MIT. Bundled third-party software keeps its own licence (Wazuh GPLv2, Velociraptor
 AGPLv3, ClamAV GPLv2, Falco Apache-2.0, Sysmon Sysinternals licence, Microsoft Defender part of Windows).

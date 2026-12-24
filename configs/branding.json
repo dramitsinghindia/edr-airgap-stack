@@ -1,0 +1,8 @@
+{
+ "product_name": "Kavach EDR",
+ "short_name": "kavach",
+ "organisation": "",
+ "agent_display_name": "Kavach EDR agent",
+ "responder_service": "kavach-responder",
+ "responder_description": "Kavach EDR response agent"
+}

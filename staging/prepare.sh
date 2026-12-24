@@ -14,6 +14,8 @@ cp configs/wazuh/active-response/* "$OUT/edr-config/active-response/"
 cp configs/auditd/edr.rules "$OUT/edr-config/auditd/"
 cp configs/sysmon/sysmonconfig-edr.xml "$OUT/edr-config/sysmon/"
 cp configs/falco/falco.edr.yaml "$OUT/edr-config/falco/"
+# product branding for the endpoint installers (written by: edrctl plan render ... --configs configs)
+cp configs/branding.json "$OUT/edr-config/branding.json"
 python3 - <<'PY'
 import jinja2, pathlib
 env = jinja2.Environment(loader=jinja2.FileSystemLoader("configs"))

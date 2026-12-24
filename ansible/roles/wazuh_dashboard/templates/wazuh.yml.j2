@@ -1,0 +1,18 @@
+# Managed by Ansible (roles/wazuh_dashboard): API connection and branding (customization.*).
+hosts:
+  - global:
+      url: https://{{ wazuh_master_address }}
+      port: 55000
+      username: wazuh-wui
+      password: {{ wazuh_api_password | to_json }}
+      run_as: true
+customization.enabled: true
+{% if edr_brand.logo %}
+customization.logo.app: "custom/images/customization.logo.app{{ edr_brand.logo | splitext | last }}"
+customization.logo.healthcheck: "custom/images/customization.logo.healthcheck{{ edr_brand.logo | splitext | last }}"
+{% endif %}
+{% if edr_brand.report_logo %}
+customization.logo.reports: "custom/images/customization.logo.reports{{ edr_brand.report_logo | splitext | last }}"
+{% endif %}
+customization.reports.header: {{ (edr_brand.report_header or edr_brand.product_name) | to_json }}
+customization.reports.footer: {{ (edr_brand.report_footer or edr_brand.product_name) | to_json }}

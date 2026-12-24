@@ -5,7 +5,7 @@
 # NGAV on macOS is Apple XProtect (built in, updated through the purchaser's macOS update process);
 # ClamAV can be added from the internal mirror if a second engine is required.
 # Deploy at scale with the purchaser's MDM; grant Full Disk Access to wazuh-agent and velociraptor
-# through an MDM PPPC profile (see docs/deployment-runbook.md).
+# (installed as /usr/local/sbin/<short>-responder) through an MDM PPPC profile (docs/deployment-runbook.md).
 set -eu
 RELAY="" STANDBY="" GROUP="" PASSFILE="" VELO_VERSION=${VELO_VERSION:-0.77.4} WAZUH_VERSION=${WAZUH_VERSION:-4.14.12}
 while [ $# -gt 0 ]; do
@@ -19,6 +19,16 @@ done
 BASE="http://$RELAY:8080"
 if [ "$(uname -m)" = arm64 ]; then PKG=arm64; VA=arm64; else PKG=intel64; VA=amd64; fi
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+
+# Product branding from the bundle (deployment.yml -> edr-config/branding.json); defaults otherwise
+PRODUCT="EDR" SHORT="edr"
+if curl -fsS -o "$TMP/branding.json" "$BASE/edr-config/branding.json" 2>/dev/null; then
+  brand() { sed -n "s/^ *\"$1\": *\"\([^\"]*\)\".*/\1/p" "$TMP/branding.json"; }
+  PRODUCT=$(brand product_name); SHORT=$(brand short_name)
+fi
+case "$SHORT" in ""|*[!a-z0-9]*) SHORT=edr ;; esac
+[ -n "$PRODUCT" ] || PRODUCT=EDR
+RESPONDER="$SHORT-responder"; LABEL="com.$SHORT.responder"
 
 curl -fsS -o "$TMP/wazuh-agent.pkg" "$BASE/wazuh-packages/wazuh-agent-${WAZUH_VERSION}-1.${PKG}.pkg"
 pkgutil --check-signature "$TMP/wazuh-agent.pkg" | grep -q "signed by a developer certificate issued by Apple" || { echo "package signature check failed" >&2; exit 1; }
@@ -45,23 +55,28 @@ for f in isolate-host edr-response; do
 done
 grep -q 'anchor "edr_isolation"' /etc/pf.conf || echo 'anchor "edr_isolation"' >> /etc/pf.conf
 
-curl -fsS -o /usr/local/bin/velociraptor "$BASE/velociraptor/velociraptor-v${VELO_VERSION}-darwin-${VA}"
-chmod 0755 /usr/local/bin/velociraptor
-mkdir -p /usr/local/etc/velociraptor
-curl -fsS "$BASE/region/velociraptor/client.config.yaml" | sed "s/RELAY_ADDRESS/$RELAY/g" > /usr/local/etc/velociraptor/client.config.yaml
-chmod 0600 /usr/local/etc/velociraptor/client.config.yaml
-cat > /Library/LaunchDaemons/com.edr.velociraptor.plist <<'PL'
+# response agent (Velociraptor client), named after the product
+if [ -f /Library/LaunchDaemons/com.edr.velociraptor.plist ] && [ "$LABEL" != com.edr.velociraptor ]; then
+  launchctl bootout system /Library/LaunchDaemons/com.edr.velociraptor.plist 2>/dev/null || true
+  rm -f /Library/LaunchDaemons/com.edr.velociraptor.plist
+fi
+mkdir -p /usr/local/sbin "/usr/local/etc/$RESPONDER"
+curl -fsS -o "/usr/local/sbin/$RESPONDER" "$BASE/velociraptor/velociraptor-v${VELO_VERSION}-darwin-${VA}"
+chmod 0755 "/usr/local/sbin/$RESPONDER"
+curl -fsS "$BASE/region/velociraptor/client.config.yaml" | sed "s/RELAY_ADDRESS/$RELAY/g" > "/usr/local/etc/$RESPONDER/client.config.yaml"
+chmod 0600 "/usr/local/etc/$RESPONDER/client.config.yaml"
+cat > "/Library/LaunchDaemons/$LABEL.plist" <<PL
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>Label</key><string>com.edr.velociraptor</string>
+  <key>Label</key><string>$LABEL</string>
   <key>ProgramArguments</key><array>
-    <string>/usr/local/bin/velociraptor</string><string>--config</string>
-    <string>/usr/local/etc/velociraptor/client.config.yaml</string><string>client</string><string>--quiet</string>
+    <string>/usr/local/sbin/$RESPONDER</string><string>--config</string>
+    <string>/usr/local/etc/$RESPONDER/client.config.yaml</string><string>client</string><string>--quiet</string>
   </array>
   <key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
 </dict></plist>
 PL
-launchctl bootstrap system /Library/LaunchDaemons/com.edr.velociraptor.plist 2>/dev/null || launchctl load -w /Library/LaunchDaemons/com.edr.velociraptor.plist
+launchctl bootstrap system "/Library/LaunchDaemons/$LABEL.plist" 2>/dev/null || launchctl load -w "/Library/LaunchDaemons/$LABEL.plist"
 "$D/bin/wazuh-control" restart
-echo "[edr-install] done"
+echo "[$PRODUCT install] done"

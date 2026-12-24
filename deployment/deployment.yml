@@ -10,6 +10,18 @@
 
 name: example-edr
 
+# Product name and artwork shown to users: console title and logos, login page, PDF reports, endpoint
+# service names. The open-source components keep their internal names (docs/branding.md).
+branding:
+  product_name: Kavach EDR             # max 36 characters
+  short_name: kavach                   # endpoint service and file names, e.g. kavach-responder
+  organisation: ""                     # shown under the logo on the login page
+  logo: branding/logo.svg              # PLACEHOLDER artwork: replace with your own (SVG or PNG, about 300 x 70)
+  mark: branding/mark.svg              # square mark (SVG or PNG)
+  report_logo: branding/report-logo.png   # PNG or JPG for PDF reports
+  report_header: "Kavach EDR\nSecurity report"
+  report_footer: "Kavach EDR - confidential"
+
 global: {address: 10.0.10.10}          # Wazuh master + dashboard + Global content repository
 dr: {address: 10.0.20.10}              # remove for no DR site
 

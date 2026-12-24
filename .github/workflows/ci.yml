@@ -63,9 +63,9 @@ jobs:
         run: |
           edrctl plan check deployment/deployment.yml
           edrctl plan render deployment/deployment.yml --inventory ansible/inventories/production \
-            --policies policies --report docs/deployment-plan.md
-          git diff --exit-code -- ansible/inventories policies docs/deployment-plan.md
-          test -z "$(git status --porcelain -- ansible/inventories policies docs/deployment-plan.md)"
+            --policies policies --report docs/deployment-plan.md --configs configs
+          git diff --exit-code -- ansible/inventories policies docs/deployment-plan.md configs/branding.json
+          test -z "$(git status --porcelain -- ansible/inventories policies docs/deployment-plan.md configs/branding.json)"
       - name: Ansible
         run: |
           cd ansible

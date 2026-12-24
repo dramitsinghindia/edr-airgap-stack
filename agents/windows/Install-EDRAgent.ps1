@@ -9,6 +9,8 @@
   Every file comes from http://<relay>:8080/ and must match the signed bundle manifest; Microsoft,
   Wazuh and Velociraptor binaries must also carry a valid Authenticode signature. No reboot needed.
   Deploy with GPO startup script, SCCM/MECM or by hand. Supports -WhatIf.
+  Product and service names shown to users come from the bundle (edr-config/branding.json, set in
+  deployment/deployment.yml); internal component names (WazuhSvc, Sysmon64) are kept for updates.
 .EXAMPLE
   .\Install-EDRAgent.ps1 -Relay 10.101.1.5 -StandbyRelay 10.101.1.6 -Group loc001-lowbw -EnrollmentPassword (Get-Content \\dc\edr$\authd.pass)
 #>
@@ -33,7 +35,10 @@ $Work = Join-Path $env:ProgramData 'EDR'
 $Ossec = "${env:ProgramFiles(x86)}\ossec-agent"
 $Stage = Join-Path $Work 'staging'
 
-function Write-Step([string]$m) { Write-Host "[edr-install] $m" }
+# Product branding: defaults until read from the signed bundle below
+$Brand = [ordered]@{ product_name = 'EDR'; short_name = 'edr'; agent_display_name = 'EDR agent'
+                     responder_service = 'edr-responder'; responder_description = 'EDR response agent' }
+function Write-Step([string]$m) { Write-Host "[$($Brand.product_name) install] $m" }
 
 function Get-BundleFile([string]$Rel, [string]$Dest, [switch]$Region) {
     if (-not $PSCmdlet.ShouldProcess($Rel, 'download and verify')) { return }
@@ -66,6 +71,14 @@ if ($PSCmdlet.ShouldProcess("$Base/manifest.json", 'fetch signed manifest')) {
     else { $script:Manifest = Invoke-RestMethod -UseBasicParsing -Uri "$Base/manifest.json" }
     # The manifest signature is verified by edrctl on every tier (Global, SMS, relay) before it is
     # published; endpoints rely on the per-file hashes plus vendor Authenticode signatures.
+}
+if ($script:Manifest -and $script:Manifest.files.'payload/edr-config/branding.json') {
+    $brandFile = Join-Path $Stage 'branding.json'
+    Get-BundleFile 'edr-config/branding.json' $brandFile
+    $json = Get-Content $brandFile -Raw | ConvertFrom-Json
+    foreach ($k in @($Brand.Keys)) { if ($json.$k) { $Brand[$k] = [string]$json.$k } }
+    if ($Brand.short_name -notmatch '^[a-z][a-z0-9]{1,15}$') { throw "invalid short_name in branding.json" }
+    Write-Step "product: $($Brand.product_name)"
 }
 
 # ---------------------------------------------------------------- Wazuh agent
@@ -106,6 +119,11 @@ if ($PSCmdlet.ShouldProcess("$Ossec\ossec.conf", 'write agent configuration')) {
     icacls "$Ossec\authd.pass" /inheritance:r /grant:r 'SYSTEM:F' 'Administrators:F' | Out-Null
     New-Item -ItemType File -Force -Path "$Work\edr-selftest.log" | Out-Null
 }
+if ($PSCmdlet.ShouldProcess('WazuhSvc', "show as '$($Brand.agent_display_name)'")) {
+    # display name and description only: the service name stays WazuhSvc so agent upgrades keep working
+    sc.exe config WazuhSvc DisplayName= "$($Brand.agent_display_name)" | Out-Null
+    sc.exe description WazuhSvc "$($Brand.product_name): telemetry, detection and response" | Out-Null
+}
 Get-BundleFile 'edr-config/root-ca.pem' "$Ossec\root-ca.pem"
 foreach ($f in 'isolate-host.cmd', 'isolate-host.ps1', 'edr-response.cmd', 'edr-response.ps1') {
     Get-BundleFile "edr-config/active-response/$f" "$Ossec\active-response\bin\$f"
@@ -122,15 +140,25 @@ if ($PSCmdlet.ShouldProcess('Sysmon', 'install or reconfigure')) {
     else { & $sysmon -accepteula -i (Join-Path $Work 'sysmonconfig-edr.xml') }
 }
 
-# ---------------------------------------------------------------- Velociraptor
-Write-Step "Velociraptor client $VelociraptorVersion"
+# ---------------------------------------------------------------- response agent (Velociraptor client)
+Write-Step "response agent (Velociraptor $VelociraptorVersion)"
 $velo = Join-Path $Stage 'velociraptor.exe'
 Get-BundleFile "velociraptor/velociraptor-v$VelociraptorVersion-windows-amd64.exe" $velo
 Assert-Signed $velo 'Rapid7|Velocidex'
 $veloCfg = Join-Path $Stage 'client.config.yaml'
 Get-BundleFile 'region/velociraptor/client.config.yaml' $veloCfg -Region
-if ($PSCmdlet.ShouldProcess('Velociraptor', 'install service')) {
-    (Get-Content $veloCfg -Raw).Replace('RELAY_ADDRESS', $Relay) | Set-Content $veloCfg -Encoding ASCII
+# The service name and install path come from the client configuration issued by the regional
+# server (Client.windows_installer, set from the branding by roles/velociraptor_server).
+$script:ResponderService = $Brand.responder_service
+if ($PSCmdlet.ShouldProcess('response agent', 'install service')) {
+    $cfgText = (Get-Content $veloCfg -Raw).Replace('RELAY_ADDRESS', $Relay)
+    Set-Content $veloCfg -Value $cfgText -Encoding ASCII
+    if ($cfgText -match 'windows_installer:\s*\r?\n\s+service_name:\s*(\S+)') { $script:ResponderService = $Matches[1] }
+    # remove the unbranded service of earlier installs (the client identity is kept in its writeback file)
+    if ($script:ResponderService -ne 'Velociraptor' -and (Get-Service Velociraptor -ErrorAction SilentlyContinue)) {
+        Stop-Service Velociraptor -Force -ErrorAction SilentlyContinue
+        sc.exe delete Velociraptor | Out-Null
+    }
     & $velo --config $veloCfg service install
 }
 
@@ -178,11 +206,15 @@ if (`$s.Status -ne 'Valid' -or `$s.SignerCertificate.Subject -notmatch 'Microsof
 Start-Process -FilePath `$dst -ArgumentList '-q' -Wait
 Add-Content '$Work\defender-update.log' ("{0} {1} -> {2}" -f (Get-Date -Format s), `$before, (Get-MpComputerStatus).AntivirusSignatureVersion)
 "@
-if ($PSCmdlet.ShouldProcess('EDR-DefenderUpdate', 'register scheduled task')) {
+$taskPath = "\$($Brand.product_name)\"
+if ($PSCmdlet.ShouldProcess("${taskPath}Defender update", 'register scheduled task')) {
     Set-Content -Path $updater -Value $updaterBody -Encoding ASCII
+    # the task of earlier installs had another name
+    Get-ScheduledTask -TaskName 'EDR-DefenderUpdate' -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false
     $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$updater`""
     $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(5) -RepetitionInterval (New-TimeSpan -Hours 4)
-    Register-ScheduledTask -TaskName 'EDR-DefenderUpdate' -Action $action -Trigger $trigger -User 'SYSTEM' -RunLevel Highest -Force | Out-Null
+    Register-ScheduledTask -TaskPath $taskPath -TaskName 'Defender update' -Description "$($Brand.product_name): offline Defender signature updates from the location relay" `
+        -Action $action -Trigger $trigger -User 'SYSTEM' -RunLevel Highest -Force | Out-Null
 }
 
 # ---------------------------------------------------------------- device control and auditing
@@ -196,9 +228,9 @@ if ($BlockUsbStorageWrite -and $PSCmdlet.ShouldProcess('Removable storage', 'den
 }
 
 # ---------------------------------------------------------------- start
-if ($PSCmdlet.ShouldProcess('services', 'start WazuhSvc and Velociraptor')) {
+if ($PSCmdlet.ShouldProcess('services', "start $($Brand.agent_display_name) and $script:ResponderService")) {
     Set-Service WazuhSvc -StartupType Automatic
     Restart-Service WazuhSvc
-    Start-Service Velociraptor -ErrorAction SilentlyContinue
+    Start-Service $script:ResponderService -ErrorAction SilentlyContinue
 }
 Write-Step 'done'

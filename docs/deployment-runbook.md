@@ -18,9 +18,10 @@ clone of this repository, Ansible, and the first full bundle.
 1. Describe the estate in `deployment/deployment.yml` (addresses of Global, DR, indexers and every SMS; bandwidth
    defaults; retention) and the location register in `deployment/locations.csv` (name, relay, LAN, link speed,
    endpoints per location). See [user-manual.md, chapter 3](user-manual.md#3-configuring-the-deployment).
+   Set the product name and artwork under `branding:` ([branding.md](branding.md)).
 2. `edrctl plan check deployment/deployment.yml` until it reports `plan OK`.
-3. `edrctl plan render deployment/deployment.yml --inventory ansible/inventories/production --policies policies --report docs/deployment-plan.md`
-   writes the inventory, one policy per location and the sizing report. Review `git diff`.
+3. `edrctl plan render deployment/deployment.yml --inventory ansible/inventories/production --policies policies --report docs/deployment-plan.md --configs configs`
+   writes the inventory, one policy per location, the sizing report and the installers' branding file. Review `git diff`.
 4. Hand-managed hosts (Linux endpoints deployed by Ansible) go in `ansible/inventories/production/endpoints.yml`.
 5. `cp group_vars/all/vault.example.yml group_vars/all/vault.yml`, fill, `ansible-vault encrypt group_vars/all/vault.yml`.
 

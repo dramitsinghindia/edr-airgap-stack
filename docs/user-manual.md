@@ -1,12 +1,29 @@
-# User manual
+# Kavach EDR user manual
 
-For the people who configure, run and use the air-gapped EDR system: the **EDR administrator** (plans and
+For the people who configure, run and use Kavach EDR, the air-gapped EDR system: the **EDR administrator** (plans and
 deploys the estate, keeps it healthy), the **update officer** (moves signed updates across the air gap),
 **SOC analysts** (watch alerts, investigate, respond) and **regional administrators** (look after one SMS
 and its locations).
 
 Command details are in the [edrctl reference](edrctl-reference.md); design background in
 [architecture.md](architecture.md) and [decisions.md](decisions.md).
+
+**Names used in this manual.** Kavach EDR is built from open-source components. Users see the product
+names; administrators occasionally need the component names (log files, service names, upstream
+documentation):
+
+| In this manual | Component | Seen by users as | Internal names kept (for updates) |
+|---|---|---|---|
+| console | Wazuh dashboard (OpenSearch Dashboards) | Kavach EDR title, logos, login page and reports | package and service `wazuh-dashboard` |
+| manager | Wazuh manager on Global and every SMS | - | service `wazuh-manager`, `/var/ossec` |
+| agent | Wazuh agent | "Kavach EDR agent" (Windows service display name, Linux unit description) | `WazuhSvc`, `wazuh-agent`, `ossec-agent` folder |
+| response agent | Velociraptor client | service and binary `kavach-responder` | - |
+| hunting console | Velociraptor server of each region | regional web console | service `velociraptor` on the SMS |
+| indexer | Wazuh indexer (OpenSearch) | - | service `wazuh-indexer` |
+
+The product name, short code and artwork are set in `deployment/deployment.yml` under `branding:`
+([section 3](#3-configuring-the-deployment)); what is renamed and what is not is explained in
+[branding.md](branding.md).
 
 **Contents**
 
@@ -58,7 +75,7 @@ Command details are in the [edrctl reference](edrctl-reference.md); design backg
 |---|---|---|
 | EDR administrator | offline admin host (inside the air gap) | `deployment/deployment.yml`, `edrctl plan`, `policies/`, Ansible |
 | Update officer | staging PC, then the Global node | `edrctl bundle build`, `playbooks/offline-update.yml`, `edrctl repo` |
-| SOC analyst | Wazuh dashboard (`https://<global>`), Velociraptor GUI of each region (`https://<sms>:8889`) | alerts, active response, hunts |
+| SOC analyst | console (`https://<global>`), hunting console of each region (`https://<sms>:8889`) | alerts, active response, hunts |
 | Regional administrator | own SMS and its relays | dashboard (own region only), `edrctl repo status`, `tc -s class show` |
 
 Accounts: dashboard users and roles are managed in the dashboard (Security → Internal users / Roles, or
@@ -87,6 +104,12 @@ cd ansible && ansible-playbook playbooks/site.yml --ask-vault-pass
 | Key | Meaning | Default |
 |---|---|---|
 | `name` | Name of the deployment (appears in reports) | `edr` |
+| `branding.product_name` | Product name: console title, login page, reports, installer messages, endpoint service display names (max 36 characters) | `EDR` |
+| `branding.short_name` | Short code for endpoint service and file names, e.g. `kavach` gives `kavach-responder` | `edr` |
+| `branding.organisation` | Shown under the logo on the login page | empty |
+| `branding.logo`, `branding.mark` | Wide logo (about 300 x 70) and square mark, SVG or PNG, at most 1 MB, path relative to the deployment file | stock artwork |
+| `branding.report_logo` | PNG or JPG logo for PDF reports | `logo` if it is a PNG |
+| `branding.report_header`, `branding.report_footer` | PDF report header (3 lines of 40 characters) and footer (2 lines of 50) | product name |
 | `global.address` | Global node (Wazuh master, dashboard, content repository) | required |
 | `dr.address` | DR node; leave out for no DR | none |
 | `indexers` | Indexer node addresses (or `{name, address}`): **1** node for small estates, **3 or more** for production. Two is refused (no quorum). With 3+ nodes every alert is kept twice. | required |
@@ -196,6 +219,11 @@ Telemetry level and event rate follow automatically unless set explicitly.
 
 **Change how long data is kept.** Edit `retention`, render, `ansible-playbook playbooks/indexer.yml`.
 
+**Change the product name or artwork.** Edit `branding:` (replace the placeholder files in
+`deployment/branding/`), render with `--configs configs`, then `ansible-playbook playbooks/global.yml` (console)
+and `playbooks/sms.yml --tags velociraptor` (response agent names in new client configurations). Endpoints
+pick up the new names the next time the installer runs (the branding file travels in the next bundle).
+
 **Single indexer.** `indexers: [10.0.10.11]`: alerts are kept once; rely on the nightly snapshot to the DR
 node for protection.
 
@@ -207,6 +235,7 @@ node for protection.
 | `ansible/inventories/production/group_vars/all/plan.yml` | generated |
 | `policies/groups/<location>.yml` | generated (one per location; removed when the location is removed) |
 | `docs/deployment-plan.md` | generated sizing report: hardware per node, load per SMS with failover, budget per location |
+| `configs/branding.json` | generated (with `--configs configs`): product and service names for the endpoint installers, shipped in every bundle |
 | `ansible/inventories/production/endpoints.yml` | **yours**: hand-managed hosts (Linux endpoints) |
 | `policies/global.yml`, `policies/regions/*.yml`, other files in `policies/groups/` | **yours** |
 | `ansible/inventories/production/group_vars/*` (other files) | **yours**: versions, NTP, SIEM, secrets |
@@ -292,7 +321,7 @@ Remove) so it no longer shows as disconnected.
 
 ## 7. Daily operation for SOC analysts
 
-Open the dashboard at `https://<global-address>` and sign in.
+Open the console at `https://<global-address>` and sign in.
 
 * **Security events** (Threat Hunting → Events): every alert from every region. Filter with
   `rule.groups: edr*` for this system's detections, `rule.level >= 10` for what needs attention,
@@ -325,10 +354,10 @@ incident ([section 8](#8-responding-to-an-incident)).
 | **Isolate** | Dashboard: Agents → agent → Active response → `isolate-host` (Windows endpoints: `win-isolate-host`) | Host firewall blocks all traffic except to its relay and SMS, so the EDR stays connected. Alert 100700. |
 | **Release** | Same command with the argument `release` | Previous firewall state restored. Alert 100701. |
 | **Kill the process / quarantine the file named in an alert** | Automatic for the rule groups below; or run `kill-process` / `quarantine-file` (Windows: `win-edr-response`) on that alert | Process ended, or file encrypted (AES-256) into the quarantine store where it cannot run. Alert 100702. |
-| **Kill or quarantine anything else** | Velociraptor (regional GUI) → the endpoint → shell artifact (`Linux.Sys.BashShell`, `Windows.System.PowerShell`) running `edr-response kill <pid\|path>` / `edr-response quarantine <path>` (Windows: `edr-response.ps1 -Action quarantine -Target <path>`) | Same as above, logged in the endpoint's `active-responses.log` and alerted |
+| **Kill or quarantine anything else** | Hunting console of the region → the endpoint → shell artifact (`Linux.Sys.BashShell`, `Windows.System.PowerShell`) running `edr-response kill <pid\|path>` / `edr-response quarantine <path>` (Windows: `edr-response.ps1 -Action quarantine -Target <path>`) | Same as above, logged in the endpoint's `active-responses.log` and alerted |
 | **Restore a quarantined file** | Same way, `edr-response list` then `edr-response restore <id>` (Windows: `-Action restore -Target <id>`) | File decrypted back to its original place |
 
-From the command line (scripts, SOAR), the same through the Wazuh API:
+From the command line (scripts, SOAR), the same through the manager API:
 
 ```sh
 curl --cacert root-ca.pem -H "Authorization: Bearer $TOKEN" -X PUT \
@@ -356,7 +385,7 @@ triage data → reimage or clean → release.
 
 ## 9. Threat hunting and forensics
 
-Each region has its own Velociraptor server: `https://<sms-address>:8889` (accounts are created by the
+Each region has its own hunting console: `https://<sms-address>:8889` (accounts are created by the
 regional administrator: `velociraptor --config /etc/velociraptor/server.config.yaml user add <name> --role investigator`).
 
 * **IOC sweep across a region:** Hunt Manager → New hunt → artifact `Custom.EDR.IOCSweep` → paste the IOC CSV
@@ -437,7 +466,8 @@ without editing the plan: `edrctl bandwidth budget --link-kbps 64 --cap-kbps 16 
 | CI fails "Deployment plan ... match it" | A generated file was edited by hand, or render was not re-run | Run `edrctl plan render` and commit the result |
 | Dashboard shows no data from an SMS | Filebeat on the SMS cannot reach the indexer | On the SMS: `filebeat test output`; certificates in `/etc/filebeat/certs` |
 | Hunt results do not appear as alerts | Forwarder on the SMS stopped | `systemctl status velociraptor-forwarder`; `/var/log/edr/velociraptor-events.json` growing |
-| Defender signatures old on a Windows endpoint | Scheduled task cannot reach the relay | `C:\ProgramData\EDR\defender-update.log`; task `EDR-DefenderUpdate` |
+| Defender signatures old on a Windows endpoint | Scheduled task cannot reach the relay | `C:\ProgramData\EDR\defender-update.log`; task `Defender update` in the product's task folder (e.g. `\Kavach EDR\`) |
+| Response agent not running on an endpoint | Service stopped, or the relay unreachable on port 8000 | Windows/Linux: service `<short>-responder` (e.g. `kavach-responder`); macOS `com.<short>.responder`; FreeBSD `<short>_responder` |
 
 Logs: endpoints `C:\Program Files (x86)\ossec-agent\ossec.log` / `/var/ossec/logs/ossec.log`; SMS and
 Global `/var/ossec/logs/ossec.log` and `cluster.log`; relay `journalctl -u haproxy -u nginx -u edr-sync`.
@@ -473,7 +503,7 @@ Global `/var/ossec/logs/ossec.log` and `cluster.log`; relay `journalctl -u hapro
 | 100700 / 100701 | 10 / 8 | Response: endpoint isolated / released | - |
 | 100702 | 10 | Response: file quarantined or process killed | - |
 | 100703 | 12 | Response action failed | - |
-| 100800 / 100801 | 3 / 12 | Velociraptor: hunt completed / detection in a hunt | - |
+| 100800 / 100801 | 3 / 12 | Hunt completed / detection in a hunt | - |
 | 100900 / 100901 | 3 / 12 | Falco: container event / critical container event | - |
 
 Wazuh's own rules (thousands, including Sysmon, Windows Security and Linux detections) also apply; the

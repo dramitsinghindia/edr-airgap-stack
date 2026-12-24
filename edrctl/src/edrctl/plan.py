@@ -24,7 +24,9 @@ from __future__ import annotations
 
 import csv
 import ipaddress
+import json
 import math
+import os
 import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -59,10 +61,62 @@ DEFAULTS = {
     "eps_max": 100,
 }
 TOP_KEYS = {"name", "description", "global", "dr", "indexers", "sms", "defaults", "retention", "model",
-            "locations", "locations_csv"}
+            "branding", "locations", "locations_csv"}
 LOC_KEYS = {"name", "relay", "lan", "link_kbps", "endpoints", "sms", "standby", "cap_kbps", "telemetry", "window", "eps"}
 SMS_KEYS = {"name", "address", "host", "capacity_endpoints"}
 RETENTION = {"alerts_days": 400, "telemetry_days": 180}
+
+# Product branding shown to users: console, reports, login page, endpoint service names. The
+# open-source components underneath keep their own names internally (see docs/branding.md).
+BRANDING = {
+    "product_name": "EDR",         # console title (max 36 characters), reports, installers, service display names
+    "short_name": "edr",           # lower-case code: service and file names on endpoints, e.g. <short>-responder
+    "organisation": "",            # optional, login page subtitle
+    "logo": "",                    # wide logo (SVG or PNG, about 300 x 70): console menu, health check, login page
+    "mark": "",                    # square mark (SVG or PNG): console header, loading screen, browser icon
+    "report_logo": "",             # PNG or JPG for PDF reports (defaults to logo if that is a PNG)
+    "report_header": "",           # PDF report header: at most 3 lines of 40 characters
+    "report_footer": "",           # PDF report footer: at most 2 lines of 50 characters
+}
+SHORT_RE = re.compile(r"^[a-z][a-z0-9]{1,15}$")
+
+
+def _branding(raw, base: Path, problems: list) -> dict:
+    raw = dict(raw or {})
+    unknown = set(raw) - set(BRANDING)
+    if unknown:
+        problems.append(f"branding: unknown keys {sorted(unknown)} (allowed: {sorted(BRANDING)})")
+    b = {**BRANDING, **{k: ("" if v is None else str(v)) for k, v in raw.items() if k in BRANDING}}
+    name = b["product_name"].strip()
+    if not name or len(name) > 36 or any(c in name for c in "\"'<>\n"):
+        problems.append("branding.product_name: 1-36 characters, no quotes, angle brackets or line breaks")
+    if not SHORT_RE.match(b["short_name"]):
+        problems.append("branding.short_name: 2-16 lower-case letters and digits, starting with a letter (e.g. kavach)")
+    if len(b["organisation"]) > 60 or any(c in b["organisation"] for c in "\"'<>\n"):
+        problems.append("branding.organisation: at most 60 characters, no quotes, angle brackets or line breaks")
+    for key, exts in (("logo", (".svg", ".png")), ("mark", (".svg", ".png")), ("report_logo", (".png", ".jpg", ".jpeg"))):
+        if not b[key]:
+            continue
+        f = (base / b[key]).resolve()
+        if f.suffix.lower() not in exts:
+            problems.append(f"branding.{key}: must be one of {list(exts)}")
+        elif not f.is_file():
+            problems.append(f"branding.{key}: file {f} not found")
+        elif f.stat().st_size > 1_000_000:
+            problems.append(f"branding.{key}: larger than 1 MB (the console's limit)")
+        b[key] = str(f)
+    if not b["report_logo"] and b["logo"].lower().endswith(".png"):
+        b["report_logo"] = b["logo"]
+    for key, rows, width in (("report_header", 3, 40), ("report_footer", 2, 50)):
+        lines = b[key].splitlines()
+        if len(lines) > rows or any(len(ln) > width for ln in lines):
+            problems.append(f"branding.{key}: at most {rows} lines of {width} characters (console limit)")
+    b["product_name"] = name
+    b["agent_display_name"] = f"{name} agent"
+    b["responder_service"] = f"{b['short_name']}-responder"
+    b["responder_description"] = f"{name} response agent"
+    return b
+
 
 # Sizing figures (model: in the deployment file overrides them, e.g. with PoC measurements)
 SIZING = {
@@ -123,6 +177,7 @@ class Plan:
     warnings: list
     sms_load: dict       # name -> {primary, worst_case, failed_neighbour, locations, downlink_kbps, capacity, room}
     traffic: bandwidth.TrafficModel = field(default_factory=bandwidth.TrafficModel)
+    branding: dict = field(default_factory=lambda: dict(BRANDING))
     sizing_model: dict = field(default_factory=lambda: dict(SIZING))
 
     def to_dict(self) -> dict:
@@ -228,7 +283,7 @@ def sms_needed(total_planned: int, capacity: int, failover: bool = True) -> int:
     return max(2, math.ceil(2 * total_planned / capacity))
 
 
-def build(data: dict) -> Plan:
+def build(data: dict, base: Path | None = None) -> Plan:
     problems: list[str] = []
     warnings: list[str] = []
     unknown = set(data) - TOP_KEYS
@@ -261,6 +316,7 @@ def build(data: dict) -> Plan:
         problems.append(f"model: {exc} (traffic keys: {sorted(bandwidth.TrafficModel.__dataclass_fields__)}; "
                         f"sizing keys: {sorted(SIZING)})")
         traffic = bandwidth.TrafficModel()
+    branding = _branding(data.get("branding"), Path(base or "."), problems)
     retention = {**RETENTION, **(data.get("retention") or {})}
     for k in ("alerts_days", "telemetry_days"):
         retention[k] = _int(retention[k], f"retention.{k}", problems)
@@ -473,7 +529,7 @@ def build(data: dict) -> Plan:
     if problems:
         raise PlanError(problems)
     return Plan(name, global_address, dr_address, idx, sms, d, retention, locations,
-                [w for w in warnings if w], sms_load, traffic, sizing_model)
+                [w for w in warnings if w], sms_load, traffic=traffic, sizing_model=sizing_model, branding=branding)
 
 
 def _unique(problems, what, values):
@@ -485,7 +541,7 @@ def _unique(problems, what, values):
 
 
 def from_file(path: Path) -> Plan:
-    return build(load(path))
+    return build(load(path), Path(path).resolve().parent)
 
 
 # ------------------------------------------------------------------ sizing
@@ -556,8 +612,22 @@ def inventory(p: Plan) -> dict:
     return {"all": {"children": children}}
 
 
-def group_vars(p: Plan) -> dict:
+BRANDING_PUBLIC = ("product_name", "short_name", "organisation", "agent_display_name", "responder_service",
+                   "responder_description")
+
+
+def branding_public(p: Plan) -> dict:
+    """The branding endpoints and installers need (no file paths): configs/branding.json."""
+    return {k: p.branding[k] for k in BRANDING_PUBLIC}
+
+
+def group_vars(p: Plan, inventory_dir: Path | None = None) -> dict:
+    brand = {k: v for k, v in p.branding.items()}
+    for k in ("logo", "mark", "report_logo"):
+        if brand[k] and inventory_dir:
+            brand[k] = os.path.relpath(brand[k], Path(inventory_dir).resolve())   # roles: {{ inventory_dir }}/<path>
     return {
+        "edr_brand": brand,
         "edr_deployment_name": p.name,
         "alert_retention_days": p.retention["alerts_days"],
         "telemetry_retention_days": p.retention["telemetry_days"],
@@ -586,9 +656,14 @@ def _dump(data) -> str:
 
 
 def render(p: Plan, src: str, inventory_dir: Path | None = None, policy_dir: Path | None = None,
-           report: Path | None = None) -> list[Path]:
-    """Write the inventory, group variables, location policies and report. Returns the files written."""
+           report: Path | None = None, configs_dir: Path | None = None) -> list[Path]:
+    """Write the inventory, group variables, location policies, report and endpoint branding file."""
     written = []
+    if configs_dir:
+        f = Path(configs_dir) / "branding.json"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps(branding_public(p), indent=1) + "\n")   # one key per line: installers read it with sed
+        written.append(f)
     if inventory_dir:
         inv = Path(inventory_dir)
         (inv / "group_vars" / "all").mkdir(parents=True, exist_ok=True)
@@ -597,7 +672,7 @@ def render(p: Plan, src: str, inventory_dir: Path | None = None, policy_dir: Pat
                      + _dump(inventory(p)))
         written.append(f)
         f = inv / "group_vars" / "all" / "plan.yml"
-        f.write_text(_header(src) + _dump(group_vars(p)))
+        f.write_text(_header(src) + _dump(group_vars(p, inv)))
         written.append(f)
         ep = inv / "endpoints.yml"
         if not ep.exists():
@@ -635,7 +710,7 @@ def render(p: Plan, src: str, inventory_dir: Path | None = None, policy_dir: Pat
 def report_markdown(p: Plan, src: str) -> str:
     sz = sizing(p)
     lines = [
-        f"# Deployment plan: {p.name}",
+        f"# Deployment plan: {p.name} ({p.branding['product_name']})",
         "",
         f"<!-- {GENERATED.format(src=src)} -->",
         "",

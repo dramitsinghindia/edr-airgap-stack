@@ -1,0 +1,13 @@
+---
+# Branding comes from deployment/deployment.yml (edrctl plan render -> group_vars/all/plan.yml).
+edr_brand:
+  product_name: EDR
+  organisation: ""
+  logo: ""
+  mark: ""
+  report_logo: ""
+  report_header: ""
+  report_footer: ""
+dashboard_home: /usr/share/wazuh-dashboard
+dashboard_core_assets: "{{ dashboard_home }}/src/core/server/core_app/assets"        # served at /ui/
+dashboard_plugin_images: "{{ dashboard_home }}/plugins/wazuh/public/assets/custom/images"

@@ -93,16 +93,17 @@ options:
 ### edrctl plan render
 
 ```text
-usage: edrctl plan render [-h] [--inventory DIR] [--policies DIR] [--report FILE] deployment
+usage: edrctl plan render [-h] [--inventory DIR] [--policies DIR] [--report FILE] [--configs DIR] deployment
 
 Check the plan, then write <inventory>/hosts.yml, <inventory>/group_vars/all/plan.yml, one policy file
-per location in <policies>/groups/ (and a region file per SMS if missing) and a Markdown sizing
-report. Generated files say so in their first line; policy files of locations no longer in the plan
-are removed. Hand-edited files (global.yml, regions/*.yml, endpoints.yml) are never overwritten.
+per location in <policies>/groups/ (and a region file per SMS if missing), a Markdown sizing report,
+and with --configs the branding file the endpoint installers read (<configs>/branding.json).
+Generated files say so in their first line; policy files of locations no longer in the plan are
+removed. Hand-edited files (global.yml, regions/*.yml, endpoints.yml) are never overwritten.
 
 examples:
   edrctl plan render deployment/deployment.yml --inventory ansible/inventories/production \
-         --policies policies --report docs/deployment-plan.md
+         --policies policies --report docs/deployment-plan.md --configs configs
 
 positional arguments:
   deployment       deployment file (YAML)
@@ -112,6 +113,7 @@ options:
   --inventory DIR  Ansible inventory directory to write
   --policies DIR   policy directory to write location policies into
   --report FILE    Markdown sizing report to write
+  --configs DIR    write branding.json (product name, service names) for the installers here
 ```
 
 ## Offline bundles

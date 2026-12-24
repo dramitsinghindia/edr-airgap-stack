@@ -202,13 +202,13 @@
   <rule id="100800" level="3">
     <decoded_as>json</decoded_as>
     <field name="edr_source">^velociraptor$</field>
-    <description>Velociraptor: $(artifact) on $(hostname)</description>
+    <description>Hunt: $(artifact) completed on $(hostname)</description>
     <group>edr_velociraptor,</group>
   </rule>
   <rule id="100801" level="12">
     <if_sid>100800</if_sid>
     <field name="severity">^high$|^critical$</field>
-    <description>Velociraptor: $(severity) detection $(rule) on $(hostname)</description>
+    <description>Hunt: $(severity) detection $(rule) on $(hostname)</description>
     <mitre><id>T1059</id></mitre>
     <group>edr_velociraptor,edr_detection,</group>
   </rule>

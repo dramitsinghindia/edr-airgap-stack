@@ -292,3 +292,60 @@ def test_scales_to_a_large_estate():
     loads = [v["planned_endpoints"] for v in p.sms_load.values()]
     assert max(loads) - min(loads) <= 32                  # balanced to within about one location
     assert plan.sizing(p)["endpoints"] == 50000
+
+
+def test_branding_defaults_and_derived_names():
+    p = plan.build(make())
+    assert p.branding["product_name"] == "EDR" and p.branding["responder_service"] == "edr-responder"
+    p = plan.build(make(branding={"product_name": "Kavach EDR", "short_name": "kavach"}))
+    b = plan.branding_public(p)
+    assert b == {"product_name": "Kavach EDR", "short_name": "kavach", "organisation": "",
+                 "agent_display_name": "Kavach EDR agent", "responder_service": "kavach-responder",
+                 "responder_description": "Kavach EDR response agent"}
+
+
+@pytest.mark.parametrize("branding,expected", [
+    ({"product_name": "x" * 37}, "product_name: 1-36 characters"),
+    ({"product_name": 'Say "hi"'}, "product_name"),
+    ({"short_name": "Kavach"}, "short_name"),
+    ({"short_name": "k"}, "short_name"),
+    ({"short_name": "kavach-edr"}, "short_name"),
+    ({"report_header": "a\nb\nc\nd"}, "report_header: at most 3 lines of 40"),
+    ({"report_footer": "x" * 51}, "report_footer: at most 2 lines of 50"),
+    ({"logo": "missing.svg"}, "not found"),
+    ({"logo": "logo.gif"}, "must be one of"),
+    ({"colour": "blue"}, "branding: unknown keys"),
+])
+def test_branding_validation(branding, expected):
+    assert expected in problems(make(branding=branding))
+
+
+def test_branding_files_and_render(tmp_path):
+    art = tmp_path / "art"
+    art.mkdir()
+    (art / "logo.png").write_bytes(b"\x89PNG fake")
+    (art / "mark.svg").write_text("<svg/>")
+    (art / "big.png").write_bytes(b"0" * 1_000_001)
+    d = make(branding={"product_name": "Kavach EDR", "short_name": "kavach", "logo": "art/logo.png", "mark": "art/mark.svg"})
+    p = plan.build(d, tmp_path)
+    assert p.branding["report_logo"] == p.branding["logo"]          # PNG logo doubles as report logo
+    assert "larger than 1 MB" in problems_in(make(branding={"logo": "art/big.png"}), tmp_path)
+    plan.render(p, "d.yml", inventory_dir=tmp_path / "inv", configs_dir=tmp_path / "configs")
+    gv = yaml.safe_load((tmp_path / "inv/group_vars/all/plan.yml").read_text())["edr_brand"]
+    assert gv["logo"] == "../art/logo.png" and gv["product_name"] == "Kavach EDR"   # relative to the inventory
+    pub = (tmp_path / "configs/branding.json").read_text()
+    assert '"short_name": "kavach"' in pub and "logo" not in pub      # no file paths go to endpoints
+    assert all(line.count('"') in (0, 4) for line in pub.splitlines())   # one key per line (installers use sed)
+
+
+def problems_in(data, base) -> str:
+    with pytest.raises(PlanError) as exc:
+        plan.build(data, base)
+    return "\n".join(exc.value.problems)
+
+
+def test_example_branding_files_exist():
+    p = plan.from_file(ROOT / "deployment" / "deployment.yml")
+    for k in ("logo", "mark", "report_logo"):
+        if p.branding[k]:
+            assert Path(p.branding[k]).is_file()
