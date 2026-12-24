@@ -1,0 +1,130 @@
+# Everyday administration that must NOT raise an alert of level 7+ (false-positive guard for the
+# ATT&CK rules). Same layout as windows.yml / linux.yml, with benign: true.
+
+- id: ok-powershell-script
+  benign: true
+  title: Admin runs a signed maintenance script
+  windows:
+    sysmon: 1
+    data:
+      Image: C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe
+      CommandLine: powershell.exe -ExecutionPolicy AllSigned -File "C:\Program Files\Kavach EDR\tools\Collect-Inventory.ps1"
+
+- id: ok-schtasks-program-files
+  benign: true
+  title: Software update task created for a program in Program Files
+  windows:
+    sysmon: 1
+    data:
+      Image: C:\Windows\System32\schtasks.exe
+      CommandLine: schtasks /create /sc daily /tn "Adobe Acrobat Update Task" /tr "C:\Program Files (x86)\Common Files\Adobe\ARM\1.0\AdobeARM.exe" /st 10:00
+
+- id: ok-rundll32-control-panel
+  benign: true
+  title: Control Panel applet opened through rundll32
+  windows:
+    sysmon: 1
+    data:
+      Image: C:\Windows\System32\rundll32.exe
+      CommandLine: C:\Windows\System32\rundll32.exe C:\Windows\System32\shell32.dll,Control_RunDLL C:\Windows\System32\desk.cpl
+
+- id: ok-certutil-hash
+  benign: true
+  title: certutil computes a file hash
+  windows:
+    sysmon: 1
+    data:
+      Image: C:\Windows\System32\certutil.exe
+      CommandLine: certutil -hashfile C:\Users\analyst\Downloads\setup.iso SHA256
+
+- id: ok-reg-export-software
+  benign: true
+  title: Registry key exported for backup
+  windows:
+    sysmon: 1
+    data:
+      Image: C:\Windows\System32\reg.exe
+      CommandLine: reg export HKLM\SOFTWARE\Contoso C:\Backup\contoso.reg
+
+- id: ok-net-group-local
+  benign: true
+  title: Members of an ordinary domain group listed
+  windows:
+    sysmon: 1
+    data:
+      Image: C:\Windows\System32\net.exe
+      CommandLine: net group "Finance Users" /domain
+
+- id: ok-run-key-program-files
+  benign: true
+  title: Installer adds a Run key for a program in Program Files
+  windows:
+    sysmon: 13
+    data:
+      EventType: SetValue
+      Image: C:\Program Files\Microsoft OneDrive\OneDriveSetup.exe
+      TargetObject: HKU\S-1-5-21-1-2-3-1001\SOFTWARE\Microsoft\Windows\CurrentVersion\Run\OneDrive
+      Details: '"C:\Program Files\Microsoft OneDrive\OneDrive.exe" /background'
+
+- id: ok-service-program-files
+  benign: true
+  title: Vendor service installed in Program Files
+  windows:
+    system: 7045
+    data:
+      ServiceName: VeeamAgent
+      ImagePath: '"C:\Program Files\Veeam\Endpoint Backup\Veeam.EndPoint.Service.exe"'
+      ServiceType: user mode service
+      StartType: auto start
+      AccountName: LocalSystem
+
+- id: ok-net-stop-spooler
+  benign: true
+  title: Print spooler restarted
+  windows:
+    sysmon: 1
+    data:
+      Image: C:\Windows\System32\net.exe
+      CommandLine: net stop spooler
+
+- id: ok-linux-restart-agent
+  benign: true
+  title: Admin restarts the EDR agent
+  linux:
+    audit: {key: edr_exec, exe: /usr/bin/systemctl, argv: [systemctl, restart, wazuh-agent]}
+
+- id: ok-linux-chmod-script
+  benign: true
+  title: Script made executable
+  linux:
+    audit: {key: edr_exec, exe: /usr/bin/chmod, argv: [chmod, "755", /usr/local/bin/backup.sh]}
+
+- id: ok-linux-crontab
+  benign: true
+  title: crontab -e saves a user cron table
+  linux:
+    audit: {key: edr_persist, exe: /usr/bin/crontab, syscall: openat, path: /var/spool/cron/crontabs/root}
+
+- id: ok-linux-useradd
+  benign: true
+  title: useradd writes /etc/passwd
+  linux:
+    audit: {key: edr_identity, exe: /usr/sbin/useradd, comm: useradd, syscall: openat, path: /etc/passwd}
+
+- id: ok-linux-dpkg-unit
+  benign: true
+  title: Package installs a systemd unit
+  linux:
+    audit: {key: edr_persist, exe: /usr/bin/dpkg, syscall: openat, path: /etc/systemd/system/multi-user.target.wants/nginx.service}
+
+- id: ok-linux-modprobe
+  benign: true
+  title: Kernel module loaded on demand by modprobe
+  linux:
+    audit: {key: edr_modules, exe: /usr/sbin/kmod, comm: modprobe, syscall: finit_module, argv: [modprobe, overlay]}
+
+- id: ok-linux-logrotate
+  benign: true
+  title: logrotate rotates a log
+  linux:
+    audit: {key: edr_exec, exe: /usr/sbin/logrotate, argv: [/usr/sbin/logrotate, /etc/logrotate.conf]}

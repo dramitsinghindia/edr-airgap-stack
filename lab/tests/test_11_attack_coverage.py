@@ -49,18 +49,18 @@ def test_attack_cases_detected():
     for case, marker, msgs in plan:
         found = [a for line, a in alerts if marker in line]
         r = grade(case, found)
-        if r["status"] != "detected" and "linux" in case:
+        if r["status"] not in ("detected", "quiet") and "linux" in case:
             r["trace"] = _logtest(msgs[0])
-        if r["status"] != "detected" and found:
+        if r["status"] not in ("detected", "quiet") and found:
             r["sample"] = found[0].get("data")
         results.append(r)
     (STATE / "attack-results.json").write_text(json.dumps(results, indent=2))
     # also in the job log, between markers, for when artifacts cannot be fetched
     print("ATTACK-RESULTS-BEGIN\n" + json.dumps(results) + "\nATTACK-RESULTS-END")
-    summary = {s: sum(r["status"] == s for r in results) for s in ("detected", "alerted", "missed")}
+    summary = {s: sum(r["status"] == s for r in results) for s in ("detected", "alerted", "missed", "quiet", "false-positive")}
     print(json.dumps(summary))
     for r in results:
-        if r["status"] != "detected":
+        if r["status"] not in ("detected", "quiet"):
             print(f"{r['status']:9} {r['id']:40} {r['technique']:10} {json.dumps(r['rule'])[:200]}")
-    bad = [r["id"] for r in results if r["status"] != "detected"]
-    assert not bad, f"{len(bad)} of {len(results)} cases not detected: {bad}"
+    bad = [r["id"] for r in results if r["status"] not in ("detected", "quiet")]
+    assert not bad, f"{len(bad)} of {len(results)} cases not as expected (missed or false positive): {bad}"

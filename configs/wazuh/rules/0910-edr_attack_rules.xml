@@ -6,15 +6,18 @@
   Windows rules hang below Wazuh's own rule families (if_group), so they are evaluated after the
   built-in rule that matched and take precedence over it (see 0900-edr_rules.xml).
   "User-writable" below means the folders an unprivileged user or a dropper can write to.
+
+  The Windows event decoder stores each backslash of a field doubled (C:\\Users\\Public) and a quote
+  as \", so a path separator is written \\+ (one or more) and an optional quote as \\?"?.
 -->
-<var name="EDR_USER_WRITABLE">(?i)\\(users\\public|appdata\\(local|roaming)|temp|downloads|programdata|perflogs|windows\\temp)\\</var>
+<var name="EDR_USER_WRITABLE">(?i)\\+(users\\+public|appdata\\+(local|roaming)|temp|downloads|programdata|perflogs|windows\\+temp)\\+</var>
 
 <group name="edr,edr_attack,windows,">
 
   <!-- ===================== Execution ===================== -->
   <rule id="101000" level="10">
     <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
-    <field name="win.eventdata.image" type="pcre2">(?i)\\(powershell|pwsh)\.exe$</field>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\+(powershell|pwsh)\.exe$</field>
     <field name="win.eventdata.commandLine" type="pcre2">(?i)\s-(e|ec|en|enc|enco|encod|encode|encoded|encodedcommand)\s+[A-Za-z0-9+/=]{20,}</field>
     <description>PowerShell started with an encoded command: $(win.eventdata.commandLine)</description>
     <mitre><id>T1059.001</id><id>T1027</id></mitre>
@@ -27,15 +30,15 @@
   </rule>
   <rule id="101002" level="12">
     <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
-    <field name="win.eventdata.parentImage" type="pcre2">(?i)\\(winword|excel|powerpnt|outlook|msaccess|mspub|onenote|visio)\.exe$</field>
-    <field name="win.eventdata.image" type="pcre2">(?i)\\(cmd|powershell|pwsh|wscript|cscript|mshta|rundll32|regsvr32|certutil|bitsadmin|msbuild|installutil|schtasks|wmic)\.exe$</field>
+    <field name="win.eventdata.parentImage" type="pcre2">(?i)\\+(winword|excel|powerpnt|outlook|msaccess|mspub|onenote|visio)\.exe$</field>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\+(cmd|powershell|pwsh|wscript|cscript|mshta|rundll32|regsvr32|certutil|bitsadmin|msbuild|installutil|schtasks|wmic)\.exe$</field>
     <description>Office application started $(win.eventdata.image) (malicious document)</description>
     <mitre><id>T1204.002</id><id>T1566.001</id></mitre>
   </rule>
   <rule id="101003" level="10">
     <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
-    <field name="win.eventdata.image" type="pcre2">(?i)\\(wscript|cscript)\.exe$</field>
-    <field name="win.eventdata.commandLine" type="pcre2">(?i)\\(users\\public|appdata|temp|downloads)\\[^"]*\.(vbs|vbe|js|jse|wsf|wsh)\b</field>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\+(wscript|cscript)\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)\\+(users\\+public|appdata|temp|downloads)\\+[^"]*\.(vbs|vbe|js|jse|wsf|wsh)\b</field>
     <description>Script host runs a script from a user folder: $(win.eventdata.commandLine)</description>
     <mitre><id>T1059.005</id><id>T1204.002</id></mitre>
   </rule>
@@ -49,35 +52,35 @@
   <!-- ===================== Signed-binary proxy execution ===================== -->
   <rule id="101010" level="12">
     <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
-    <field name="win.eventdata.image" type="pcre2">(?i)\\mshta\.exe$</field>
-    <field name="win.eventdata.commandLine" type="pcre2">(?i)(https?://|javascript:|vbscript:|\\\\[a-z0-9.-]+\\)</field>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\+mshta\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)(https?://|javascript:|vbscript:|(^|[\s"'])\\{2,}[a-z0-9.-]+\\+)</field>
     <description>mshta runs remote or inline script: $(win.eventdata.commandLine)</description>
     <mitre><id>T1218.005</id></mitre>
   </rule>
   <rule id="101011" level="12">
     <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
-    <field name="win.eventdata.image" type="pcre2">(?i)\\regsvr32\.exe$</field>
-    <field name="win.eventdata.commandLine" type="pcre2">(?i)/i:\s*(https?:|\\\\)|scrobj\.dll</field>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\+regsvr32\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)/i:\s*(https?:|\\+\\+)|scrobj\.dll</field>
     <description>regsvr32 loads a remote scriptlet: $(win.eventdata.commandLine)</description>
     <mitre><id>T1218.010</id></mitre>
   </rule>
   <rule id="101012" level="12">
     <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
-    <field name="win.eventdata.image" type="pcre2">(?i)\\rundll32\.exe$</field>
-    <field name="win.eventdata.commandLine" type="pcre2">(?i)javascript:|mshtml.{0,10}runhtmlapplication|https?://|\\\\[a-z0-9.-]+\\[^,]+,</field>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\+rundll32\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)javascript:|mshtml.{0,10}runhtmlapplication|https?://|(^|[\s"'])\\{2,}[a-z0-9.-]+\\+[^,]+,</field>
     <description>rundll32 runs script or a remote DLL: $(win.eventdata.commandLine)</description>
     <mitre><id>T1218.011</id></mitre>
   </rule>
   <rule id="101013" level="12">
     <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
-    <field name="win.eventdata.image" type="pcre2">(?i)\\certutil\.exe$</field>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\+certutil\.exe$</field>
     <field name="win.eventdata.commandLine" type="pcre2">(?i)[-/](urlcache|verifyctl)\b.*https?://</field>
     <description>certutil downloads a file: $(win.eventdata.commandLine)</description>
     <mitre><id>T1105</id><id>T1218</id></mitre>
   </rule>
   <rule id="101014" level="10">
     <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
-    <field name="win.eventdata.image" type="pcre2">(?i)\\bitsadmin\.exe$</field>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\+bitsadmin\.exe$</field>
     <field name="win.eventdata.commandLine" type="pcre2">(?i)/(transfer|addfile|setnotifycmdline|download)\b</field>
     <description>bitsadmin transfers a file or sets a command: $(win.eventdata.commandLine)</description>
     <mitre><id>T1197</id><id>T1105</id></mitre>
@@ -87,15 +90,15 @@
   <rule id="101020" level="10">
     <if_group>sysmon</if_group>
     <field name="win.system.eventID">^13$</field>
-    <field name="win.eventdata.targetObject" type="pcre2">(?i)\\CurrentVersion\\(Run|RunOnce|RunServices|RunServicesOnce|Policies\\Explorer\\Run)\\</field>
+    <field name="win.eventdata.targetObject" type="pcre2">(?i)\\+CurrentVersion\\+(Run|RunOnce|RunServices|RunServicesOnce|Policies\\+Explorer\\+Run)\\+</field>
     <field name="win.eventdata.details" type="pcre2">$EDR_USER_WRITABLE</field>
     <description>Run key points to a user-writable folder: $(win.eventdata.targetObject) = $(win.eventdata.details)</description>
     <mitre><id>T1547.001</id></mitre>
   </rule>
   <rule id="101021" level="10">
     <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
-    <field name="win.eventdata.image" type="pcre2">(?i)\\schtasks\.exe$</field>
-    <field name="win.eventdata.commandLine" type="pcre2">(?i)/create\b.*(/tr\s+.?[^ ]*\\(users\\public|appdata|temp|programdata|downloads)\\|/ru\s+.?system\b.*(powershell|cmd|mshta|rundll32|\\users\\))</field>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\+schtasks\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)/create\b.*(/tr\s+.?[^ ]*\\+(users\\+public|appdata|temp|programdata|downloads)\\+|/ru\s+.?system\b.*(powershell|cmd|mshta|rundll32|\\+users\\+))</field>
     <description>Scheduled task created to run a program from a user folder: $(win.eventdata.commandLine)</description>
     <mitre><id>T1053.005</id></mitre>
   </rule>
@@ -150,7 +153,7 @@
   </rule>
   <rule id="101037" level="12">
     <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
-    <field name="win.eventdata.image" type="pcre2">(?i)\\(users\\public|appdata|temp|downloads|programdata|perflogs)\\(.*\\)?(svchost|lsass|csrss|services|smss|winlogon|wininit|spoolsv|taskhostw|explorer)\.exe$</field>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\+(users\\+public|appdata|temp|downloads|programdata|perflogs)\\+(.*\\+)?(svchost|lsass|csrss|services|smss|winlogon|wininit|spoolsv|taskhostw|explorer)\.exe$</field>
     <description>System process name running from a user-writable folder: $(win.eventdata.image)</description>
     <mitre><id>T1036.005</id></mitre>
   </rule>
@@ -179,14 +182,14 @@
   </rule>
   <rule id="101042" level="13">
     <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
-    <field name="win.eventdata.commandLine" type="pcre2">(?i)reg(\.exe)?\s+(save|export)\s+(hklm|hkey_local_machine)\\(sam|security|system)\b</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)reg(\.exe)?\s+(save|export)\s+(hklm|hkey_local_machine)\\+(sam|security|system)\b</field>
     <description>Registry hive with password hashes saved: $(win.eventdata.commandLine)</description>
     <mitre><id>T1003.002</id></mitre>
     <group>edr_credential,</group>
   </rule>
   <rule id="101043" level="13">
     <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
-    <field name="win.eventdata.commandLine" type="pcre2">(?i)ntdsutil(\.exe)?.*(ifm|"?ac(tivate)?\s+i(nstance)?\s+ntds)|\\ntds\.dit</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)ntdsutil(\.exe)?.*(ifm|\\?"?ac(tivate)?\s+i(nstance)?\s+ntds)|\\+ntds\.dit</field>
     <description>Active Directory database copied: $(win.eventdata.commandLine)</description>
     <mitre><id>T1003.003</id></mitre>
     <group>edr_credential,</group>
@@ -195,7 +198,7 @@
   <!-- ===================== Discovery ===================== -->
   <rule id="101050" level="8">
     <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
-    <field name="win.eventdata.commandLine" type="pcre2">(?i)net1?(\.exe)?\s+group\s+"?(domain admins|enterprise admins|schema admins)"?|get-adgroupmember\b.*admins</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)net1?(\.exe)?\s+group\s+\\?"?(domain admins|enterprise admins|schema admins)|get-adgroupmember\b.*admins</field>
     <description>Domain administrator groups listed: $(win.eventdata.commandLine)</description>
     <mitre><id>T1069.002</id></mitre>
   </rule>
@@ -209,8 +212,8 @@
   <!-- ===================== Lateral movement ===================== -->
   <rule id="101060" level="10">
     <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
-    <field name="win.eventdata.parentImage" type="pcre2">(?i)\\wsmprovhost\.exe$</field>
-    <field name="win.eventdata.image" type="pcre2">(?i)\\(cmd|powershell|pwsh|rundll32|regsvr32|mshta)\.exe$</field>
+    <field name="win.eventdata.parentImage" type="pcre2">(?i)\\+wsmprovhost\.exe$</field>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\+(cmd|powershell|pwsh|rundll32|regsvr32|mshta)\.exe$</field>
     <description>Command run through WinRM / PowerShell remoting: $(win.eventdata.commandLine)</description>
     <mitre><id>T1021.006</id></mitre>
     <group>edr_lateral,</group>
@@ -219,7 +222,7 @@
   <!-- ===================== Command and control, exfiltration ===================== -->
   <rule id="101070" level="12">
     <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
-    <field name="win.eventdata.image" type="pcre2">(?i)\\(plink|ssh|putty|klink)\.exe$</field>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\+(plink|ssh|putty|klink)\.exe$</field>
     <field name="win.eventdata.commandLine" type="pcre2">(?i)\s-[RD]\s+\S+|\s-R\d</field>
     <description>SSH tunnel opened from an endpoint: $(win.eventdata.commandLine)</description>
     <mitre><id>T1572</id></mitre>

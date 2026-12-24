@@ -20,10 +20,13 @@ sys.path.insert(0, str(ROOT / "lab" / "tests"))
 
 TACTICS = ["execution", "persistence", "privilege-escalation", "defense-evasion", "credential-access", "discovery",
            "lateral-movement", "command-and-control", "exfiltration", "impact"]
-MARK = {"detected": "Detected", "alerted": "Alerted, not mapped", "missed": "**Missed**"}
+MARK = {"detected": "Detected", "alerted": "Alerted, not mapped", "missed": "**Missed**",
+        "quiet": "No alert", "false-positive": "**False positive**"}
 
 
-def markdown(results: list[dict]) -> str:
+def markdown(all_results: list[dict]) -> str:
+    results = [r for r in all_results if not r.get("benign")]
+    benign = [r for r in all_results if r.get("benign")]
     n = len(results)
     c = Counter(r["status"] for r in results)
     techniques = sorted({r["technique"] for r in results})
@@ -61,13 +64,23 @@ def markdown(results: list[dict]) -> str:
         rd = f"{rule['id']} ({rule['level']}): {rule['description']}" if rule else "-"
         rd = rd.replace("|", "\\|")
         lines.append(f"| {r['technique']} | {r['platform']} | {r['title']} | {MARK[r['status']]} | {rd} |")
+    if benign:
+        fp = [r for r in benign if r["status"] == "false-positive"]
+        lines += ["", "## Everyday activity (false-positive guard)", "",
+                  f"{len(benign) - len(fp)} of {len(benign)} benign cases raised no alert of level 7 or more"
+                  " (`detections/cases/benign.yml`).", "",
+                  "| Platform | Activity | Result | Rule (level) |", "|---|---|---|---|"]
+        for r in benign:
+            rule = r.get("rule") or {}
+            rd = (f"{rule['id']} ({rule['level']}): {rule['description']}" if rule else "-").replace("|", "\\|")
+            lines.append(f"| {r['platform']} | {r['title']} | {MARK[r['status']]} | {rd} |")
     return "\n".join(lines) + "\n"
 
 
 def layer(results: list[dict]) -> dict:
     best: dict[str, dict] = {}
     rank = {"detected": 2, "alerted": 1, "missed": 0}
-    for r in results:
+    for r in (r for r in results if not r.get("benign")):
         cur = best.get(r["technique"])
         if not cur or rank[r["status"]] > rank[cur["status"]]:
             best[r["technique"]] = r
@@ -116,7 +129,7 @@ def main() -> int:
     cases = load_cases()
     for n, c in enumerate(cases, 1):
         messages(c, n)
-    bad = [c["id"] for c in cases if c["tactic"] not in TACTICS]
+    bad = [c["id"] for c in cases if not c.get("benign") and c["tactic"] not in TACTICS]
     if bad:
         print(f"unknown tactic in {bad}; use one of {TACTICS}")
         return 1

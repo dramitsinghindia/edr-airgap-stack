@@ -53,7 +53,7 @@ def load_cases(directory: Path = CASES) -> list[dict]:
     if dup:
         raise ValueError(f"duplicate case ids: {sorted(dup)}")
     for c in cases:
-        for k in ("id", "technique", "tactic", "title"):
+        for k in ("id", "title") if c.get("benign") else ("id", "technique", "tactic", "title"):
             if not c.get(k):
                 raise ValueError(f"{c.get('id')}: missing {k}")
         if ("windows" in c) == ("linux" in c):
@@ -152,6 +152,12 @@ def grade(case: dict, found: list[dict]) -> dict:
         if h["id"] not in seen:
             seen.add(h["id"])
             uniq.append(h)
+    if case.get("benign"):
+        loud = [h for h in uniq if h["level"] >= MIN_LEVEL]
+        return {k: case.get(k) for k in ("id", "title", "file")} | {
+            "technique": "-", "tactic": "benign", "benign": True,
+            "platform": "windows" if "windows" in case else "linux", "method": "replayed telemetry",
+            "status": "false-positive" if loud else "quiet", "rule": (loud or [None])[0], "all_rules": uniq}
     expect = {str(r) for r in case.get("expect_rules", [])}
     good = [h for h in uniq if h["level"] >= MIN_LEVEL and (_technique_match(case["technique"], h["mitre"]) or h["id"] in expect)]
     loud = [h for h in uniq if h["level"] >= MIN_LEVEL]
