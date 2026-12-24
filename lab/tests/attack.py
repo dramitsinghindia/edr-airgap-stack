@@ -61,15 +61,24 @@ def load_cases(directory: Path = CASES) -> list[dict]:
     return cases
 
 
-def _win_event(marker: str, source: str, event_id: int, data: dict, level: int = 4) -> dict:
+# Security-log events are logged at level 0 with the audit success / failure keyword, as Windows does.
+AUDIT_FAILURE_IDS = {4625, 4771, 4776}
+
+
+def _win_event(marker: str, source: str, event_id: int, data: dict, level: int | None = None) -> dict:
     provider, channel = CHANNELS[source]
+    keywords = "0x8000000000000000"
+    if source == "security":
+        level = 0 if level is None else level
+        keywords = "0x8010000000000000" if event_id in AUDIT_FAILURE_IDS else "0x8020000000000000"
+    level = 4 if level is None else level
     if source == "sysmon" and event_id == 1:
         data = {**SYSMON1_DEFAULTS, **data}
         data.setdefault("OriginalFileName", data["Image"].rsplit("\\", 1)[-1].upper())
     fields = "".join(f"<Data Name='{k}'>{escape(str(v))}</Data>" for k, v in data.items())
     xml = ("<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System>"
            f"<Provider Name='{provider}'/><EventID>{event_id}</EventID><Version>0</Version><Level>{level}</Level>"
-           "<Task>0</Task><Opcode>0</Opcode><Keywords>0x8020000000000000</Keywords>"
+           f"<Task>0</Task><Opcode>0</Opcode><Keywords>{keywords}</Keywords>"
            "<TimeCreated SystemTime='2026-12-24T10:00:00.000000000Z'/><EventRecordID>1</EventRecordID>"
            f"<Channel>{escape(channel)}</Channel><Computer>{marker}</Computer></System>"
            f"<EventData>{fields}</EventData></Event>")
@@ -112,7 +121,7 @@ def messages(case: dict, n: int) -> tuple[str, list[str]]:
         w = case["windows"]
         marker = f"atk{n:03d}-{case['id']}"[:63]
         source = next(k for k in CHANNELS if k in w)
-        evt = _win_event(marker, source, int(w[source]), w.get("data", {}), int(w.get("level", 4)))
+        evt = _win_event(marker, source, int(w[source]), w.get("data", {}), w.get("level"))
         msg = "f:[999] (win-lab) any->EventChannel:" + json.dumps(evt, separators=(",", ":"))
         return marker, [msg] * int(w.get("repeat", 1))
     lx = case["linux"]

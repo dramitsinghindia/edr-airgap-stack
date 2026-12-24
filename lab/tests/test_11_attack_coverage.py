@@ -53,6 +53,8 @@ def test_attack_cases_detected():
             r["trace"] = _logtest(msgs[0])
         results.append(r)
     (STATE / "attack-results.json").write_text(json.dumps(results, indent=2))
+    # also in the job log, between markers, for when artifacts cannot be fetched
+    print("ATTACK-RESULTS-BEGIN\n" + json.dumps(results) + "\nATTACK-RESULTS-END")
     summary = {s: sum(r["status"] == s for r in results) for s in ("detected", "alerted", "missed")}
     print(json.dumps(summary))
     for r in results:
