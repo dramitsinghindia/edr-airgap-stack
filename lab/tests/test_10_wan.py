@@ -118,16 +118,18 @@ def _save(name, report):
 
 def _impair(delay_ms, jitter_ms, loss_pct):
     dev = _wan()
-    for leaf in ("1:10 handle 10:", "1:30 handle 30:"):
-        sh("relay1", f"tc qdisc replace dev {dev} parent {leaf} netem delay {delay_ms}ms {jitter_ms}ms "
+    for parent, handle in (("1:10", "10:"), ("1:30", "30:")):
+        sh("relay1", f"tc qdisc del dev {dev} parent {parent} 2>/dev/null || true; "
+                     f"tc qdisc add dev {dev} parent {parent} handle {handle} netem delay {delay_ms}ms {jitter_ms}ms "
                      f"loss {loss_pct}% limit 2000")
 
 
 def _cut():
     """Silent outage: every packet in or out of the WAN side is dropped, nothing is rejected."""
     dev = _wan()
-    for leaf in ("1:10 handle 10:", "1:30 handle 30:"):
-        sh("relay1", f"tc qdisc replace dev {dev} parent {leaf} netem loss 100%")
+    for parent, handle in (("1:10", "10:"), ("1:30", "30:")):
+        sh("relay1", f"tc qdisc del dev {dev} parent {parent} 2>/dev/null || true; "
+                     f"tc qdisc add dev {dev} parent {parent} handle {handle} netem loss 100%")
     sh("relay1", f"tc qdisc add dev {dev} handle ffff: ingress && "
                  f"tc filter add dev {dev} parent ffff: protocol all prio 1 u32 match u32 0 0 action drop")
 

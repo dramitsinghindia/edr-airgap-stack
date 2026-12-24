@@ -91,4 +91,4 @@ if [ -n "${LAB_TESTS:-}" ]; then
 else
   set -- "$LAB/tests" --ignore="$LAB/tests/test_10_wan.py"
 fi
-python3 -m pytest "$@" -v --junitxml="$ART/e2e-junit.xml" -o cache_dir="$STATE/.pytest"
+python3 -m pytest "$@" -v -rP --junitxml="$ART/e2e-junit.xml" -o cache_dir="$STATE/.pytest"
