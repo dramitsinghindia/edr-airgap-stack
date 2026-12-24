@@ -31,15 +31,15 @@ location, and its fq_codel queue shares the cap fairly between the endpoints' co
 the network path, not in the agent's buffer. Measured figures for bursts, an impaired link and a link
 outage: [wan-measurements.md](wan-measurements.md).
 
-**Planning figure per event.** The lab measured about 500 bytes on the wire per event (each event is its
-own compressed, encrypted message inside the relay's TLS tunnel), and the planner uses 500. Real events
-vary in size: set `model: {bytes_per_event: ...}` from the PoC measurement.
+**Planning figure per event.** The lab measured 205 bytes on the wire per event for ~100-byte events
+(each event is its own compressed, encrypted message inside the relay's TLS tunnel). Real events are larger, so
+the planner uses 250; set `model: {bytes_per_event: ...}` from the PoC measurement.
 
-**Link outages.** Agents buffer events locally (`agent.queue_size`, sized by the planner for
-`outage_hours`). While no SMS can be reached the relay refuses agent connections, so the events stay in
-that buffer; when the link returns they are sent, sharing the cap with live traffic. New alerts from the
-location queue behind the backlog, so the planner reports each location's *catch-up* time and, with
-`telemetry: auto`, chooses the richest level that catches up within `max_catchup_hours` (8 by default).
+**After agents restart** (new configuration, upgrade, reboot) they send inventory, configuration assessment
+and file-monitoring state; in the lab this kept a 32 kbit/s location busy for about 3 minutes, and alerts
+sent meanwhile were delayed. Plan configuration changes and upgrades for slow sites outside working hours.
+
+**Link outages.** Measured in the lab (`docs/wan-measurements.md`): during a 15-minute silent outage about half of the events the endpoint produced never arrived. Events already on the wire when the link failed (about the first minute) were delivered afterwards; most of the rest were dropped by the Wazuh agent while it could not reach a manager. This is a limitation of the Wazuh agent, not of the relay. Protection on the endpoint (Defender, ClamAV, local rules, isolation, decoys) keeps working; file-integrity and inventory state is resynchronised on reconnect. While no SMS is reachable the relay refuses agent connections, so nothing is sent into the dead link. See [gaps.md](gaps.md) for the options.
 
 ## Planning a location
 

@@ -46,10 +46,7 @@ telemetry level and event rate that fit that share; [bandwidth.md](bandwidth.md)
 `docs/deployment-plan.md` shows the planned use for every location.
 
 **What happens when a location's WAN link is down?**
-Endpoints keep protecting themselves (anti-malware, local rules, firewall isolation stays in place) and buffer
-their events locally (`docs/deployment-plan.md`, *Outage cover*: 30 hours to weeks depending on the
-telemetry level). The relay refuses them while no SMS is reachable, so nothing is sent into the dead link;
-when it returns the backlog is sent within the cap (*Catch-up*). Measured: [wan-measurements.md](wan-measurements.md).
+Endpoints keep protecting themselves (anti-malware, local rules, decoys; an isolated endpoint stays isolated) and file-integrity and inventory state resynchronises when the link returns. Individual events are a different matter: in the lab about half the events of a 15-minute outage never reached the console, a Wazuh agent limitation ([wan-measurements.md](wan-measurements.md), [gaps.md](gaps.md)).
 
 **What happens when an SMS fails?**
 Its relays switch to the standby SMS automatically; endpoints notice nothing. The planner checks that every

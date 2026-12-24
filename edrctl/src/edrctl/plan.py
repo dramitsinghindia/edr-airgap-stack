@@ -59,12 +59,8 @@ DEFAULTS = {
     "sync_bwlimit_percent": 75,    # share of the cap content sync may use inside its window
     "eps_min": 50,                 # bounds of the derived per-agent event rate (Wazuh agents send at least 50/s)
     "eps_max": 100,
-    "outage_hours": 24,            # each agent buffers this long a WAN outage at the planned event volume
-    "max_catchup_hours": 8,        # telemetry auto: after such an outage the backlog must be sent within this
 }
-WAZUH_MAX_QUEUE = 100000           # largest agent buffer Wazuh accepts (events)
 WAZUH_MIN_EPS = 50                 # Wazuh raises a lower events_per_second to 50 ("throughput too low")
-PEAK_FACTOR = 2                    # busy hours produce about twice the daily average
 TOP_KEYS = {"name", "description", "global", "dr", "indexers", "sms", "defaults", "retention", "model",
             "branding", "locations", "locations_csv"}
 LOC_KEYS = {"name", "relay", "lan", "link_kbps", "endpoints", "sms", "standby", "cap_kbps", "telemetry", "window", "eps"}
@@ -161,8 +157,6 @@ class Location:
     window: str = ""
     eps: int = 0
     queue_size: int = 20000
-    outage_hours: float = 0.0      # how long the agent buffer covers a WAN outage
-    catchup_hours: float = 0.0     # time to send the backlog of a defaults.outage_hours outage
     sync_bwlimit_kbps: int = 0
     utilisation: float = 0.0
     daily_mb: float = 0.0
@@ -254,35 +248,11 @@ def _budget(link, cap, endpoints, level, d, m):
     return bandwidth.budget(link, cap, endpoints, level, d["notify_seconds"], m, float(d["max_utilisation"]))
 
 
-def _queue(level: str, link_kbps: int, d: dict, m) -> tuple[int, float]:
-    """Agent buffer (events) for a WAN outage of d['outage_hours'], and the hours it actually covers."""
-    per_hour = m.events_per_day[level] / 24 * PEAK_FACTOR
-    base = 50000 if level == "minimal" or link_kbps <= 128 else 20000
-    queue = int(min(WAZUH_MAX_QUEUE, max(base, -(-d["outage_hours"] * per_hour // 1000) * 1000)))
-    return queue, round(queue / per_hour, 1)
-
-
-def _catchup(endpoints: int, level: str, cap_kbps: int, utilisation: float, cover: float, d: dict, m) -> float:
-    """Hours to send a location's backlog after an outage of d['outage_hours'], next to live traffic."""
-    backlog_bits = (endpoints * m.events_per_day[level] / 24 * min(d["outage_hours"], cover)
-                    * m.bytes_per_event * m.tunnel_overhead * 8)
-    return round(backlog_bits / (cap_kbps * 1000 * max(0.05, 1 - utilisation)) / 3600, 1)
-
-
 def _level(loc: Location, d: dict, m) -> tuple[str, float]:
-    """Richest level that fits the cap and catches up after an outage in max_catchup_hours.
-
-    If only the cap is met, the leanest level that fits is returned (the caller warns about catch-up)."""
-    fallback = None
     for lvl in LEVEL_ORDER:
         b = _budget(loc.link_kbps, loc.cap_kbps, loc.planned_endpoints, lvl, d, m)
         if b.ok():
-            cover = _queue(lvl, loc.link_kbps, d, m)[1]
-            if _catchup(loc.planned_endpoints, lvl, loc.cap_kbps, b.utilisation, cover, d, m) <= d["max_catchup_hours"]:
-                return lvl, b.utilisation
-            fallback = (lvl, b.utilisation)
-    if fallback:
-        return fallback
+            return lvl, b.utilisation
     return "", _budget(loc.link_kbps, loc.cap_kbps, loc.planned_endpoints, "minimal", d, m).utilisation
 
 
@@ -336,14 +306,6 @@ def build(data: dict, base: Path | None = None) -> Plan:
         d[k] = _int(d[k], f"defaults.{k}", problems,
                     minimum=0 if k == "endpoints_per_location" else WAZUH_MIN_EPS if k.startswith("eps_") else 1)
     d["growth_percent"] = _int(d["growth_percent"], "defaults.growth_percent", problems, minimum=0)
-    for k, fallback in (("outage_hours", 24.0), ("max_catchup_hours", 8.0)):
-        try:
-            d[k] = float(d[k])
-            if d[k] <= 0:
-                raise ValueError
-        except (TypeError, ValueError):
-            problems.append(f"defaults.{k} must be a positive number of hours")
-            d[k] = fallback
     if d["eps_min"] > d["eps_max"]:
         problems.append("defaults.eps_min must not exceed eps_max")
     model = dict(data.get("model") or {})
@@ -528,18 +490,7 @@ def build(data: dict, base: Path | None = None) -> Plan:
         if not loc.eps:
             loc.eps = _eps(loc.cap_kbps, max(n, 1), d, traffic)
             loc.derived.append("eps")
-        # Agent buffer: holds the events produced while the WAN is down, sent when it returns
-        loc.queue_size, loc.outage_hours = _queue(loc.telemetry, loc.link_kbps, d, traffic)
-        # after the link returns, the location's backlog shares the cap with live traffic
-        loc.catchup_hours = _catchup(n, loc.telemetry, loc.cap_kbps, loc.utilisation, loc.outage_hours, d, traffic)
-        if loc.catchup_hours > d["max_catchup_hours"]:
-            warnings.append(f"location {loc.name}: after a {d['outage_hours']:g} h outage its backlog takes about "
-                            f"{loc.catchup_hours:g} h to send at '{loc.telemetry}' telemetry (max_catchup_hours "
-                            f"{d['max_catchup_hours']:g}); alerts from it arrive late meanwhile - raise the cap or lower telemetry")
-        if loc.outage_hours < d["outage_hours"]:
-            warnings.append(f"location {loc.name}: the agent buffer covers about {loc.outage_hours:g} h of WAN outage at "
-                            f"'{loc.telemetry}' telemetry, less than outage_hours ({d['outage_hours']:g} h); events beyond "
-                            f"that are lost during a longer outage (lower the telemetry level to cover more)")
+        loc.queue_size = 50000 if loc.telemetry == "minimal" or loc.link_kbps <= 128 else 20000
         loc.sync_bwlimit_kbps = max(8, loc.cap_kbps * int(d["sync_bwlimit_percent"]) // 100)
         loc.daily_mb = round(bandwidth.daily_bytes_per_endpoint(loc.telemetry, d["notify_seconds"], traffic)
                              * loc.endpoints / 1e6, 2)
@@ -759,10 +710,6 @@ def render(p: Plan, src: str, inventory_dir: Path | None = None, policy_dir: Pat
     return written
 
 
-def _cover(hours: float) -> str:
-    return f"{hours / 24:.0f} days" if hours >= 72 else f"{hours:.0f} h"
-
-
 def report_markdown(p: Plan, src: str) -> str:
     sz = sizing(p)
     lines = [
@@ -808,14 +755,9 @@ def report_markdown(p: Plan, src: str) -> str:
         "",
         "## Locations",
         "",
-        f"*Outage cover*: how long each agent's buffer holds the events of a WAN outage (target "
-        f"{p.defaults['outage_hours']:g} h, `outage_hours`), at twice the average event rate. *Catch-up*: how long the",
-        "location's backlog of such an outage takes to send when the link returns, sharing the cap with live",
-        "traffic; new alerts from that location queue behind it meanwhile. Measured: [wan-measurements.md](wan-measurements.md).",
-        "",
         "| Location | SMS | Standby | Endpoints | Cap carries up to | Link | EDR cap | Telemetry | Events/s per endpoint "
-        "| Planned use of cap | Window | Outage cover | Catch-up |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+        "| Planned use of cap | Window |",
+        "|---|---|---|---|---|---|---|---|---|---|---|",
     ]
 
     def mark(loc, key, value):
@@ -824,8 +766,7 @@ def report_markdown(p: Plan, src: str) -> str:
         lines.append(f"| {loc.name} | {mark(loc, 'sms', loc.sms)} | {mark(loc, 'standby', loc.standby or '-')} | "
                      f"{mark(loc, 'endpoints', loc.endpoints)} | {loc.max_endpoints} | "
                      f"{loc.link_kbps} | {mark(loc, 'cap_kbps', loc.cap_kbps)} | {mark(loc, 'telemetry', loc.telemetry)} | "
-                     f"{mark(loc, 'eps', loc.eps)} | {loc.utilisation:.0%} | {mark(loc, 'window', loc.window)} | "
-                     f"{_cover(loc.outage_hours)} | {loc.catchup_hours:g} h |")
+                     f"{mark(loc, 'eps', loc.eps)} | {loc.utilisation:.0%} | {mark(loc, 'window', loc.window)} |")
     if p.warnings:
         lines += ["", "## Warnings", ""] + [f"- {w}" for w in p.warnings]
     return "\n".join(lines) + "\n"

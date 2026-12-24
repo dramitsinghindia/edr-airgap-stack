@@ -131,8 +131,6 @@ cd ansible && ansible-playbook playbooks/site.yml --ask-vault-pass
 | `defaults.growth_percent` | Room for growth: every check is made for this many more endpoints than listed, so endpoints can be added without re-planning | 25 |
 | `defaults.sms_capacity_endpoints` | Endpoints one SMS may carry, **including** a failed neighbour's (per SMS: `capacity_endpoints`) | 1000 |
 | `defaults.eps_min` / `eps_max` | Bounds of the derived per-agent event rate (Wazuh agents never send slower than 50/s) | 50 / 100 |
-| `defaults.outage_hours` | WAN outage each agent's buffer must cover; the planner sizes `agent.queue_size` for it (Wazuh allows up to 100 000 events) and warns where it cannot | 24 |
-| `defaults.max_catchup_hours` | After such an outage, the location's backlog must be sent within this; `telemetry: auto` picks a leaner level where needed, an explicit level gets a warning | 8 |
 | `defaults.sync_bwlimit_percent` | Share of the cap that content sync may use inside its window | 75 |
 | `model` | Traffic and sizing figures the planner uses (see 3.2); set them from your own measurements | built-in estimates |
 | `locations` / `locations_csv` | The locations, listed in the file and/or in a CSV register | none yet (warning) |
@@ -416,8 +414,8 @@ usually starts. Nothing legitimate writes to them. The agent watches them in rea
 deletion or rename raises alert 100310/100311 (level 15) and isolates the endpoint. Opening or reading a
 decoy is not reported.
 
-* In the lab, changing a decoy isolated the endpoint in a few seconds over a 32 kbit/s link
-  (`lab/tests/test_12_decoys.py`).
+* In the lab, changing a decoy raised the alert after 5 s and isolated the endpoint after 10 s over a
+  32 kbit/s link (`lab/tests/test_12_decoys.py`).
 * Deleting a user profile, wiping a disk or restoring a whole folder from backup also changes them:
   expect alert 100310 then, check it is the planned work, and release the endpoint.
 * To remove the EDR from an endpoint, stop the agent first, then delete the decoys
@@ -469,11 +467,7 @@ Each location's cap, telemetry level, event rate and transfer window come from t
 ([section 3](#3-configuring-the-deployment)); `docs/deployment-plan.md` shows the planned use of every cap.
 Background and figures: [bandwidth.md](bandwidth.md).
 
-**When a link goes down** the endpoints keep protecting themselves and buffer their events; the relay
-refuses them until it can reach an SMS again, so nothing is sent into a dead link. When the link returns,
-the backlog is sent within the cap and new alerts from that location queue behind it: the plan's
-*Outage cover* and *Catch-up* columns give both durations per location. Lab measurements (bursts, a
-satellite-like link, a 15-minute outage): [wan-measurements.md](wan-measurements.md).
+**When a link goes down** the endpoints keep protecting themselves, and the relay refuses them until it can reach an SMS again. Measured in the lab (`docs/wan-measurements.md`): during a 15-minute silent outage about half of the events the endpoint produced never arrived. Events already on the wire when the link failed (about the first minute) were delivered afterwards; most of the rest were dropped by the Wazuh agent while it could not reach a manager. This is a limitation of the Wazuh agent, not of the relay. Plan for it: after an outage, review the endpoints' own logs through the hunting console for the outage window ([section 9](#9-threat-hunting-and-forensics)); options to close the gap are in [gaps.md](gaps.md).
 
 **Watching a link** (on the relay):
 
@@ -514,7 +508,7 @@ without editing the plan: `edrctl bandwidth budget --link-kbps 64 --cap-kbps 16 
 | Endpoint enrolls but stays "never connected" | Relay tunnel down, or the relay cannot reach its SMS on 11514-11515/18000 | On the relay: `systemctl status haproxy`, `journalctl -u haproxy`; firewall between relay and SMS |
 | SMS log: `Agent key already in use` repeating | The endpoint reconnected while its old connection was still open, typically after a congested link | Clears by itself within about a minute; if frequent, the location is over budget: [section 11](#11-bandwidth) |
 | Console shows "Timeout executing API request" for an action, but the action happened | The SMS confirms delivery to the endpoint over the slow location link | The API allows 60 s (`configs/wazuh/api/api.yaml`, applied by the manager role); if it still times out, the location link is congested ([11](#11-bandwidth)) |
-| Alerts from one location arrive late | Cap reached (`overlimits` growing on class 1:10), or a backlog after an outage is still being sent (see *Catch-up* in `docs/deployment-plan.md`) | Lower telemetry or raise the cap ([11](#11-bandwidth)) |
+| Alerts from one location arrive late | Cap reached (`overlimits` growing on class 1:10) | Lower telemetry or raise the cap ([11](#11-bandwidth)) |
 | Endpoint cannot download updates from the relay (HTTP 403/404) | Request from outside the location LAN, or no bundle published yet | Check `lan` in the plan; `edrctl repo status` on the relay |
 | `edrctl sync` prints `skipped: outside transfer window` | Normal outside the window | Wait, or run with `--force` |
 | `edrctl sync` exits 2 with `hash mismatch` / `BAD signature` | The upstream copy is damaged or was tampered with; it was rejected and moved to `rejected/` | Check the upstream tier; the previous bundle stays published. Investigate the audit log. |

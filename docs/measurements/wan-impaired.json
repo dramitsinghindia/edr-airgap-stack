@@ -8,12 +8,12 @@
   "events": 300,
   "rate_eps": 2.0,
   "received": 300,
-  "duration_s": 306,
+  "duration_s": 152,
   "latency_s": {
-    "p50": 212.2,
-    "p95": 259.99,
-    "max": 266.99
+    "p50": 1.65,
+    "p95": 2.19,
+    "max": 2.81
   },
-  "uplink_kbps": 31.22,
-  "downlink_kbps": 1.49
+  "uplink_kbps": 11.45,
+  "downlink_kbps": 2.5
 }

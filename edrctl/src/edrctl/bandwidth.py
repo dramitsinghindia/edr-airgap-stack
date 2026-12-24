@@ -23,9 +23,10 @@ from dataclasses import dataclass, field
 @dataclass(frozen=True)
 class TrafficModel:
     events_per_day: dict = field(default_factory=lambda: {"minimal": 1500, "standard": 8000, "full": 40000})
-    # on the wire per event: measured 505 bytes in the lab (docs/wan-measurements.md) for small events,
-    # each sent as its own compressed, encrypted message inside the relay's TLS tunnel (was 180)
-    bytes_per_event: int = 500
+    # on the wire per event, each sent as its own compressed, encrypted message inside the relay's TLS
+    # tunnel: the lab measured 205 bytes for ~100-byte events (docs/wan-measurements.md); real events
+    # are larger, so plan with 250 and set model.bytes_per_event from the PoC (was 180)
+    bytes_per_event: int = 250
     keepalive_bytes: int = 400                  # agent keep-alive incl. TCP/IP and TLS overhead
     inventory_bytes_per_day: int = 150_000
     velociraptor_idle_bytes_per_day: int = 120_000

@@ -1,0 +1,6 @@
+{
+  "cap_kbps": 32,
+  "endpoints": 2,
+  "telemetry_level": "minimal",
+  "startup_busy_s": 121
+}

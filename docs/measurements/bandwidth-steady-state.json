@@ -1,0 +1,12 @@
+{
+  "window_s": 300,
+  "endpoints": 2,
+  "telemetry_level": "minimal",
+  "uplink_bytes": 40389,
+  "downlink_bytes": 23466,
+  "uplink_kbps": 1.077,
+  "downlink_kbps": 0.626,
+  "per_endpoint_mb_day_up": 5.816,
+  "per_endpoint_mb_day_down": 3.379,
+  "cap_kbps": 32
+}

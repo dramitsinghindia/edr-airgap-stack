@@ -10,24 +10,29 @@ Each figure is from one CI run (`lab/tests/test_07_bandwidth.py`, `test_10_wan.p
 
 | Situation | Result |
 |---|---|
-| Burst of 1000 events at once | delivered in 153 s (6.52 events/s, limited by the cap); 26.35 kbit/s up, inside the cap; 505 bytes per event on the wire |
-| 600 ms delay, 50 ms jitter, 1 % packet loss on the link | 300 of 300 events arrived; delay from event to alert: median 212.2 s, 95 % within 259.99 s |
-| Link silent for 15 minutes while the endpoint kept logging (3.0 events/s) | 1503 of 3240 events arrived (**1737 lost**); backlog delivered 3726 s after the link returned, at 1.65 kbit/s (inside the cap) |
+| Quiet operation (300 s window) | 1.077 kbit/s up, 0.626 kbit/s down for the location; 5.816 MB per endpoint per day up |
+| Agents restarting (new configuration, upgrade, reboot) | the link stays busy for about 3 minutes with inventory, configuration assessment and file-monitoring state; alerts sent meanwhile are delayed |
+| Burst of 1000 events at once | delivered in 61 s (16.37 events/s, limited by the cap); 26.88 kbit/s up, inside the cap; 205 bytes per event on the wire |
+| 600 ms delay, 50 ms jitter, 1 % packet loss on the link | 300 of 300 events arrived; delay from event to alert: median 1.65 s, 95 % within 2.19 s |
+| Link silent for 15 minutes while the endpoint kept logging (3.0 events/s) | 1510 of 3240 events arrived (**1730 lost** (53 %)) |
+| Ransomware decoy changed on an endpoint | alert 100310 after 5.4 s; endpoint isolated after 10.4 s |
 
 ## What happens during a link outage
 
-1. The agents' connections through the relay stall; what they already sent waits in the network path
-   and is delivered when the link returns, if the outage is shorter than TCP's give-up time (about 15 min).
-2. Each agent notices the manager is silent, closes its connection and tries again. The relay tries its
-   SMS, fails, marks it down and from then on **refuses** agent connections (`relay.cfg.j2`), so agents
-   keep their events in their local buffer (`agent.queue_size`, sized by the planner for `outage_hours`).
-3. While an SMS is down the relay checks it every 20 s. When the link returns the relay accepts agents
-   again within seconds, and the buffers are sent inside the location's cap. New alerts from the
-   location queue behind the backlog: the plan shows each location's *Outage cover* and *Catch-up*.
+1. The agents' connections through the relay stall. What they had already sent (about the first minute)
+   waits in the network path and is delivered when the link returns.
+2. Each agent then notices the manager is silent and tries to reconnect. The relay cannot reach its SMS,
+   marks it down and **refuses** agent connections (`configs/haproxy/relay.cfg.j2`), so nothing is sent
+   into the dead link; while the SMS is down the relay checks it every 20 s.
+3. **While it cannot reach a manager, the Wazuh agent drops most of the events it produces.** A part
+   survives because the log reader pauses and reads the rest of the file after reconnecting.
+4. When the link returns the relay accepts agents again within seconds.
 
-Before the relay refused connections, the first measurement lost 1,737 of 3,240 events: the relay
-accepted the agents' connection attempts during the outage and right after it, and the agents sent
-their buffered events into connections that led nowhere.
+Protection on the endpoint is not affected (Defender, ClamAV, local rules, isolation, decoys), and
+file-integrity and inventory *state* is resynchronised on reconnect; individual *events* of the outage
+are partly lost. Options to close the gap: [gaps.md](gaps.md). The first measurement, before the relay
+refused connections, lost a similar share, so the loss is in the agent, not the relay. CI job *wan*
+repeats the measurement, so a Wazuh agent version that fixes it will show up.
 
 Wazuh agents never send slower than 50 events per second, more than a slow location's whole cap, so
 the relay's shaper is what limits a location; its fq_codel queue shares the cap between endpoints.
@@ -35,24 +40,24 @@ the relay's shaper is what limits a location; its fq_codel queue shares the cap 
 Agent log during the measured outage (abridged):
 
 ```
-06:42:32 wazuh-agentd: INFO: Trying to connect to server ([10.30.0.10]:1514/tcp).
-06:42:42 wazuh-agentd: INFO: Closing connection to server ([10.30.0.10]:1514/tcp).
-06:42:42 wazuh-agentd: INFO: Trying to connect to server ([10.30.0.10]:1514/tcp).
-06:42:52 wazuh-agentd: INFO: Closing connection to server ([10.30.0.10]:1514/tcp).
-06:42:52 wazuh-agentd: INFO: Trying to connect to server ([10.30.0.10]:1514/tcp).
-06:43:02 wazuh-agentd: INFO: Closing connection to server ([10.30.0.10]:1514/tcp).
-06:43:02 wazuh-agentd: INFO: Trying to connect to server ([10.30.0.10]:1514/tcp).
-06:43:12 wazuh-agentd: WARNING: Unable to connect to any server.
-06:43:12 wazuh-agentd: INFO: Closing connection to server ([10.30.0.10]:1514/tcp).
-06:43:12 wazuh-agentd: INFO: Trying to connect to server ([10.30.0.10]:1514/tcp).
-06:43:22 wazuh-agentd: INFO: Closing connection to server ([10.30.0.10]:1514/tcp).
-06:43:22 wazuh-agentd: INFO: Trying to connect to server ([10.30.0.10]:1514/tcp).
-06:43:32 wazuh-agentd: INFO: Closing connection to server ([10.30.0.10]:1514/tcp).
-06:43:32 wazuh-agentd: INFO: Trying to connect to server ([10.30.0.10]:1514/tcp).
-06:43:42 wazuh-agentd: INFO: Closing connection to server ([10.30.0.10]:1514/tcp).
-06:43:42 wazuh-agentd: INFO: Trying to connect to server ([10.30.0.10]:1514/tcp).
-06:43:52 wazuh-agentd: INFO: Closing connection to server ([10.30.0.10]:1514/tcp).
-06:43:52 wazuh-agentd: INFO: Trying to connect to server ([10.30.0.10]:1514/tcp).
-06:44:02 wazuh-agentd: WARNING: Unable to connect to any server.
-06:44:02 wazuh-agentd: INFO: Closing connection to server ([10.30.0.10]:1514/tcp).
+08:20:34 wazuh-agentd: INFO: Trying to connect to server ([10.30.0.10]:1514/tcp).
+08:20:45 wazuh-agentd: INFO: Trying to connect to server ([10.30.0.10]:1514/tcp).
+08:20:56 wazuh-agentd: INFO: Trying to connect to server ([10.30.0.10]:1514/tcp).
+08:21:06 wazuh-agentd: INFO: Closing connection to server ([10.30.0.10]:1514/tcp).
+08:21:06 wazuh-agentd: INFO: Trying to connect to server ([10.30.0.10]:1514/tcp).
+08:21:17 wazuh-agentd: WARNING: Unable to connect to any server.
+08:21:17 wazuh-agentd: INFO: Trying to connect to server ([10.30.0.10]:1514/tcp).
+08:21:28 wazuh-agentd: INFO: Trying to connect to server ([10.30.0.10]:1514/tcp).
+08:21:39 wazuh-agentd: INFO: Trying to connect to server ([10.30.0.10]:1514/tcp).
+08:21:50 wazuh-agentd: INFO: Trying to connect to server ([10.30.0.10]:1514/tcp).
+08:22:01 wazuh-agentd: INFO: Trying to connect to server ([10.30.0.10]:1514/tcp).
+08:22:11 wazuh-agentd: WARNING: Unable to connect to any server.
+08:22:11 wazuh-agentd: INFO: Closing connection to server ([10.30.0.10]:1514/tcp).
+08:22:11 wazuh-agentd: INFO: Trying to connect to server ([10.30.0.10]:1514/tcp).
+08:22:22 wazuh-agentd: INFO: Trying to connect to server ([10.30.0.10]:1514/tcp).
+08:22:32 wazuh-agentd: INFO: Closing connection to server ([10.30.0.10]:1514/tcp).
+08:22:32 wazuh-agentd: INFO: Trying to connect to server ([10.30.0.10]:1514/tcp).
+08:22:43 wazuh-agentd: INFO: Trying to connect to server ([10.30.0.10]:1514/tcp).
+08:22:53 wazuh-agentd: INFO: Closing connection to server ([10.30.0.10]:1514/tcp).
+08:22:53 wazuh-agentd: INFO: Trying to connect to server ([10.30.0.10]:1514/tcp).
 ```

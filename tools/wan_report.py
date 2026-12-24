@@ -94,10 +94,9 @@ def markdown() -> str:
                      f" {imp['events']} events arrived; delay from event to alert: median {imp['latency_s']['p50']} s,"
                      f" 95 % within {imp['latency_s']['p95']} s |")
     if out:
-        verdict = "none lost" if out["lost"] == 0 else f"**{out['lost']} lost**"
+        verdict = "none lost" if out["lost"] == 0 else f"**{out['lost']} lost** ({out['lost'] * 100 // out['written']} %)"
         lines.append(f"| Link silent for {out['outage_s'] // 60} minutes while the endpoint kept logging ({out['rate_eps']} events/s) |"
-                     f" {out['received']} of {out['written']} events arrived ({verdict}); backlog delivered {out['recovery_s']} s"
-                     f" after the link returned, at {out['drain_uplink_kbps']} kbit/s (inside the cap) |")
+                     f" {out['received']} of {out['written']} events arrived ({verdict}) |")
     if decoy:
         lines.append(f"| Ransomware decoy changed on an endpoint | alert {decoy['rule']} after {decoy['alert_after_s']} s;"
                      f" endpoint isolated after {decoy['isolated_after_s']} s |")
@@ -105,18 +104,20 @@ def markdown() -> str:
         "",
         "## What happens during a link outage",
         "",
-        "1. The agents' connections through the relay stall; what they already sent waits in the network path",
-        "   and is delivered when the link returns, if the outage is shorter than TCP's give-up time (about 15 min).",
-        "2. Each agent notices the manager is silent, closes its connection and tries again. The relay tries its",
-        "   SMS, fails, marks it down and from then on **refuses** agent connections (`relay.cfg.j2`), so agents",
-        "   keep their events in their local buffer (`agent.queue_size`, sized by the planner for `outage_hours`).",
-        "3. While an SMS is down the relay checks it every 20 s. When the link returns the relay accepts agents",
-        "   again within seconds, and the buffers are sent inside the location's cap. New alerts from the",
-        "   location queue behind the backlog: the plan shows each location's *Outage cover* and *Catch-up*.",
+        "1. The agents' connections through the relay stall. What they had already sent (about the first minute)",
+        "   waits in the network path and is delivered when the link returns.",
+        "2. Each agent then notices the manager is silent and tries to reconnect. The relay cannot reach its SMS,",
+        "   marks it down and **refuses** agent connections (`configs/haproxy/relay.cfg.j2`), so nothing is sent",
+        "   into the dead link; while the SMS is down the relay checks it every 20 s.",
+        "3. **While it cannot reach a manager, the Wazuh agent drops most of the events it produces.** A part",
+        "   survives because the log reader pauses and reads the rest of the file after reconnecting.",
+        "4. When the link returns the relay accepts agents again within seconds.",
         "",
-        "Before the relay refused connections, the first measurement lost 1,737 of 3,240 events: the relay",
-        "accepted the agents' connection attempts during the outage and right after it, and the agents sent",
-        "their buffered events into connections that led nowhere.",
+        "Protection on the endpoint is not affected (Defender, ClamAV, local rules, isolation, decoys), and",
+        "file-integrity and inventory *state* is resynchronised on reconnect; individual *events* of the outage",
+        "are partly lost. Options to close the gap: [gaps.md](gaps.md). The first measurement, before the relay",
+        "refused connections, lost a similar share, so the loss is in the agent, not the relay. CI job *wan*",
+        "repeats the measurement, so a Wazuh agent version that fixes it will show up.",
         "",
         "Wazuh agents never send slower than 50 events per second, more than a slow location's whole cap, so",
         "the relay's shaper is what limits a location; its fq_codel queue shares the cap between endpoints.",

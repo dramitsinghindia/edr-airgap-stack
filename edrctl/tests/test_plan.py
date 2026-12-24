@@ -351,32 +351,3 @@ def test_example_branding_files_exist():
         if p.branding[k]:
             assert Path(p.branding[k]).is_file()
 
-
-def test_agent_buffer_covers_the_planned_outage():
-    p = plan.build(make())
-    for loc in p.locations:
-        assert loc.outage_hours >= 24 and loc.queue_size <= plan.WAZUH_MAX_QUEUE
-    # full telemetry produces more events: the buffer grows to keep the cover
-    full = plan.build(make(defaults={"telemetry": "full"}, locations=[
-        {"name": "x", "relay": "10.101.9.5", "lan": "10.101.9.0/24", "link_kbps": 100000, "endpoints": 5}]))
-    assert full.locations[0].queue_size > 50000 and full.locations[0].outage_hours >= 24
-    # a target beyond what Wazuh can buffer is planned at the maximum, with a warning
-    long = plan.build(make(defaults={"telemetry": "full", "outage_hours": 200}, locations=[
-        {"name": "x", "relay": "10.101.9.5", "lan": "10.101.9.0/24", "link_kbps": 100000, "endpoints": 5}]))
-    assert long.locations[0].queue_size == plan.WAZUH_MAX_QUEUE
-    assert any("covers about" in w for w in long.warnings)
-    assert "outage_hours must be a positive" in problems(make(defaults={"outage_hours": 0}))
-
-
-def test_auto_telemetry_keeps_outage_catch_up_short():
-    # 13 endpoints on a 64 kbit/s link: 'standard' fits the cap, but after a 24 h outage its backlog would
-    # take most of a day to send, so auto picks 'minimal'; a generous limit keeps 'standard'
-    one = [{"name": "x", "relay": "10.101.9.5", "lan": "10.101.9.0/24", "link_kbps": 64, "endpoints": 13}]
-    loc = plan.build(make(locations=one)).locations[0]
-    assert loc.telemetry == "minimal" and loc.catchup_hours <= 8
-    loc = plan.build(make(locations=one, defaults={"max_catchup_hours": 48})).locations[0]
-    assert loc.telemetry == "standard" and loc.catchup_hours > 8
-    # an explicit level is kept, with a warning
-    one[0]["telemetry"] = "standard"
-    p = plan.build(make(locations=one))
-    assert p.locations[0].telemetry == "standard" and any("backlog takes about" in w for w in p.warnings)

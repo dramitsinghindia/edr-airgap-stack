@@ -12,98 +12,94 @@ the deployment file (`model:`), or the defaults in `edrctl/src/edrctl/bandwidth.
 
 | SMS | Address | Locations | Standby for | Endpoints | Planned, if a neighbour fails | Capacity | Room | Downlink caps (kbit/s) | vCPU | RAM GB | Disk GB |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| sms1 | 10.1.0.10 | 14 | 14 | 200 | 508 (sms5 down) | 1000 | 492 | 960 | 10 | 20 | 234 |
-| sms2 | 10.2.0.10 | 14 | 14 | 200 | 508 (sms1 down) | 1000 | 492 | 960 | 10 | 20 | 234 |
-| sms3 | 10.3.0.10 | 14 | 14 | 200 | 508 (sms2 down) | 1000 | 492 | 960 | 10 | 20 | 234 |
-| sms4 | 10.4.0.10 | 14 | 14 | 200 | 508 (sms3 down) | 1000 | 492 | 960 | 10 | 20 | 234 |
-| sms5 | 10.5.0.10 | 14 | 14 | 200 | 508 (sms4 down) | 1000 | 492 | 960 | 10 | 20 | 234 |
+| sms1 | 10.1.0.10 | 14 | 14 | 200 | 508 (sms5 down) | 1000 | 492 | 960 | 10 | 20 | 290 |
+| sms2 | 10.2.0.10 | 14 | 14 | 200 | 508 (sms1 down) | 1000 | 492 | 960 | 10 | 20 | 290 |
+| sms3 | 10.3.0.10 | 14 | 14 | 200 | 508 (sms2 down) | 1000 | 492 | 960 | 10 | 20 | 290 |
+| sms4 | 10.4.0.10 | 14 | 14 | 200 | 508 (sms3 down) | 1000 | 492 | 960 | 10 | 20 | 290 |
+| sms5 | 10.5.0.10 | 14 | 14 | 200 | 508 (sms4 down) | 1000 | 492 | 960 | 10 | 20 | 290 |
 
 ## Central tier
 
 | Node | Count | vCPU | RAM GB | Disk GB each |
 |---|---|---|---|---|
-| Indexer | 3 | 8 | 16 | 200 |
+| Indexer | 3 | 8 | 16 | 208 |
 | Global (master, dashboard, repository) | 1 | 8 | 16 | 300 |
-| DR | 1 | 8 | 32 | 600 |
+| DR | 1 | 8 | 32 | 624 |
 | Relay (per location) | 70 | 2 | 2 | 50 |
 
-Estimated 7,202,500 events per day; indexed alerts about 129.6 GB over the retention period (2 copies kept).
+Estimated 10,160,000 events per day; indexed alerts about 182.9 GB over the retention period (2 copies kept).
 
 ## Locations
 
-*Outage cover*: how long each agent's buffer holds the events of a WAN outage (target 24 h, `outage_hours`), at twice the average event rate. *Catch-up*: how long the
-location's backlog of such an outage takes to send when the link returns, sharing the cap with live
-traffic; new alerts from that location queue behind it meanwhile. Measured: [wan-measurements.md](wan-measurements.md).
-
-| Location | SMS | Standby | Endpoints | Cap carries up to | Link | EDR cap | Telemetry | Events/s per endpoint | Planned use of cap | Window | Outage cover | Catch-up |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| loc001 | sms1 | sms2* | 13 | 60 | 64 | 16* | minimal* | 50* | 17% | 22:00-06:00* | 17 days | 2.3 h |
-| loc002 | sms1 | sms2* | 8 | 60 | 64 | 16* | minimal* | 50* | 10% | 22:00-06:00* | 17 days | 1.2 h |
-| loc003 | sms1 | sms2* | 20 | 120 | 128 | 32* | minimal* | 50* | 12% | 22:00-06:00* | 17 days | 1.6 h |
-| loc004 | sms1 | sms2* | 10 | 60 | 64 | 16* | minimal* | 50* | 13% | 22:00-06:00* | 17 days | 1.7 h |
-| loc005 | sms1 | sms2* | 16 | 79 | 256 | 64* | standard* | 50* | 15% | 22:00-06:00* | 30 h | 3.5 h |
-| loc006 | sms1 | sms2* | 22 | 158 | 512 | 128* | standard* | 50* | 11% | 22:00-06:00* | 30 h | 2.3 h |
-| loc007 | sms1 | sms2* | 7 | 19 | 64 | 16* | standard* | 50* | 27% | 22:00-06:00* | 3 days | 7.4 h |
-| loc008 | sms1 | sms2* | 15 | 39 | 128 | 32* | standard* | 50* | 29% | 22:00-06:00* | 3 days | 8 h |
-| loc009 | sms1 | sms2* | 27 | 475 | 1536 | 384* | standard* | 50* | 4% | 22:00-06:00* | 30 h | 0.9 h |
-| loc010 | sms1 | sms2* | 9 | 60 | 64 | 16* | minimal* | 50* | 12% | 22:00-06:00* | 17 days | 1.5 h |
-| loc011 | sms1 | sms2* | 14 | 79 | 256 | 64* | standard* | 50* | 14% | 22:00-06:00* | 30 h | 3.1 h |
-| loc012 | sms1 | sms2* | 11 | 60 | 64 | 16* | minimal* | 50* | 14% | 22:00-06:00* | 17 days | 1.8 h |
-| loc013 | sms1 | sms2* | 12 | 39 | 128 | 32* | standard* | 50* | 23% | 22:00-06:00* | 3 days | 5.8 h |
-| loc014 | sms1 | sms2* | 16 | 158 | 512 | 128* | standard* | 50* | 8% | 22:00-06:00* | 30 h | 1.6 h |
-| loc015 | sms2 | sms3* | 13 | 60 | 64 | 16* | minimal* | 50* | 17% | 22:00-06:00* | 17 days | 2.3 h |
-| loc016 | sms2 | sms3* | 8 | 60 | 64 | 16* | minimal* | 50* | 10% | 22:00-06:00* | 17 days | 1.2 h |
-| loc017 | sms2 | sms3* | 20 | 120 | 128 | 32* | minimal* | 50* | 12% | 22:00-06:00* | 17 days | 1.6 h |
-| loc018 | sms2 | sms3* | 10 | 60 | 64 | 16* | minimal* | 50* | 13% | 22:00-06:00* | 17 days | 1.7 h |
-| loc019 | sms2 | sms3* | 16 | 79 | 256 | 64* | standard* | 50* | 15% | 22:00-06:00* | 30 h | 3.5 h |
-| loc020 | sms2 | sms3* | 22 | 158 | 512 | 128* | standard* | 50* | 11% | 22:00-06:00* | 30 h | 2.3 h |
-| loc021 | sms2 | sms3* | 7 | 19 | 64 | 16* | standard* | 50* | 27% | 22:00-06:00* | 3 days | 7.4 h |
-| loc022 | sms2 | sms3* | 15 | 39 | 128 | 32* | standard* | 50* | 29% | 22:00-06:00* | 3 days | 8 h |
-| loc023 | sms2 | sms3* | 27 | 475 | 1536 | 384* | standard* | 50* | 4% | 22:00-06:00* | 30 h | 0.9 h |
-| loc024 | sms2 | sms3* | 9 | 60 | 64 | 16* | minimal* | 50* | 12% | 22:00-06:00* | 17 days | 1.5 h |
-| loc025 | sms2 | sms3* | 14 | 79 | 256 | 64* | standard* | 50* | 14% | 22:00-06:00* | 30 h | 3.1 h |
-| loc026 | sms2 | sms3* | 11 | 60 | 64 | 16* | minimal* | 50* | 14% | 22:00-06:00* | 17 days | 1.8 h |
-| loc027 | sms2 | sms3* | 12 | 39 | 128 | 32* | standard* | 50* | 23% | 22:00-06:00* | 3 days | 5.8 h |
-| loc028 | sms2 | sms3* | 16 | 158 | 512 | 128* | standard* | 50* | 8% | 22:00-06:00* | 30 h | 1.6 h |
-| loc029 | sms3 | sms4* | 13 | 60 | 64 | 16* | minimal* | 50* | 17% | 22:00-06:00* | 17 days | 2.3 h |
-| loc030 | sms3 | sms4* | 8 | 60 | 64 | 16* | minimal* | 50* | 10% | 22:00-06:00* | 17 days | 1.2 h |
-| loc031 | sms3 | sms4* | 20 | 120 | 128 | 32* | minimal* | 50* | 12% | 22:00-06:00* | 17 days | 1.6 h |
-| loc032 | sms3 | sms4* | 10 | 60 | 64 | 16* | minimal* | 50* | 13% | 22:00-06:00* | 17 days | 1.7 h |
-| loc033 | sms3 | sms4* | 16 | 79 | 256 | 64* | standard* | 50* | 15% | 22:00-06:00* | 30 h | 3.5 h |
-| loc034 | sms3 | sms4* | 22 | 158 | 512 | 128* | standard* | 50* | 11% | 22:00-06:00* | 30 h | 2.3 h |
-| loc035 | sms3 | sms4* | 7 | 19 | 64 | 16* | standard* | 50* | 27% | 22:00-06:00* | 3 days | 7.4 h |
-| loc036 | sms3 | sms4* | 15 | 39 | 128 | 32* | standard* | 50* | 29% | 22:00-06:00* | 3 days | 8 h |
-| loc037 | sms3 | sms4* | 27 | 475 | 1536 | 384* | standard* | 50* | 4% | 22:00-06:00* | 30 h | 0.9 h |
-| loc038 | sms3 | sms4* | 9 | 60 | 64 | 16* | minimal* | 50* | 12% | 22:00-06:00* | 17 days | 1.5 h |
-| loc039 | sms3 | sms4* | 14 | 79 | 256 | 64* | standard* | 50* | 14% | 22:00-06:00* | 30 h | 3.1 h |
-| loc040 | sms3 | sms4* | 11 | 60 | 64 | 16* | minimal* | 50* | 14% | 22:00-06:00* | 17 days | 1.8 h |
-| loc041 | sms3 | sms4* | 12 | 39 | 128 | 32* | standard* | 50* | 23% | 22:00-06:00* | 3 days | 5.8 h |
-| loc042 | sms3 | sms4* | 16 | 158 | 512 | 128* | standard* | 50* | 8% | 22:00-06:00* | 30 h | 1.6 h |
-| loc043 | sms4 | sms5* | 13 | 60 | 64 | 16* | minimal* | 50* | 17% | 22:00-06:00* | 17 days | 2.3 h |
-| loc044 | sms4 | sms5* | 8 | 60 | 64 | 16* | minimal* | 50* | 10% | 22:00-06:00* | 17 days | 1.2 h |
-| loc045 | sms4 | sms5* | 20 | 120 | 128 | 32* | minimal* | 50* | 12% | 22:00-06:00* | 17 days | 1.6 h |
-| loc046 | sms4 | sms5* | 10 | 60 | 64 | 16* | minimal* | 50* | 13% | 22:00-06:00* | 17 days | 1.7 h |
-| loc047 | sms4 | sms5* | 16 | 79 | 256 | 64* | standard* | 50* | 15% | 22:00-06:00* | 30 h | 3.5 h |
-| loc048 | sms4 | sms5* | 22 | 158 | 512 | 128* | standard* | 50* | 11% | 22:00-06:00* | 30 h | 2.3 h |
-| loc049 | sms4 | sms5* | 7 | 19 | 64 | 16* | standard* | 50* | 27% | 22:00-06:00* | 3 days | 7.4 h |
-| loc050 | sms4 | sms5* | 15 | 39 | 128 | 32* | standard* | 50* | 29% | 22:00-06:00* | 3 days | 8 h |
-| loc051 | sms4 | sms5* | 27 | 475 | 1536 | 384* | standard* | 50* | 4% | 22:00-06:00* | 30 h | 0.9 h |
-| loc052 | sms4 | sms5* | 9 | 60 | 64 | 16* | minimal* | 50* | 12% | 22:00-06:00* | 17 days | 1.5 h |
-| loc053 | sms4 | sms5* | 14 | 79 | 256 | 64* | standard* | 50* | 14% | 22:00-06:00* | 30 h | 3.1 h |
-| loc054 | sms4 | sms5* | 11 | 60 | 64 | 16* | minimal* | 50* | 14% | 22:00-06:00* | 17 days | 1.8 h |
-| loc055 | sms4 | sms5* | 12 | 39 | 128 | 32* | standard* | 50* | 23% | 22:00-06:00* | 3 days | 5.8 h |
-| loc056 | sms4 | sms5* | 16 | 158 | 512 | 128* | standard* | 50* | 8% | 22:00-06:00* | 30 h | 1.6 h |
-| loc057 | sms5 | sms1* | 13 | 60 | 64 | 16* | minimal* | 50* | 17% | 22:00-06:00* | 17 days | 2.3 h |
-| loc058 | sms5 | sms1* | 8 | 60 | 64 | 16* | minimal* | 50* | 10% | 22:00-06:00* | 17 days | 1.2 h |
-| loc059 | sms5 | sms1* | 20 | 120 | 128 | 32* | minimal* | 50* | 12% | 22:00-06:00* | 17 days | 1.6 h |
-| loc060 | sms5 | sms1* | 10 | 60 | 64 | 16* | minimal* | 50* | 13% | 22:00-06:00* | 17 days | 1.7 h |
-| loc061 | sms5 | sms1* | 16 | 79 | 256 | 64* | standard* | 50* | 15% | 22:00-06:00* | 30 h | 3.5 h |
-| loc062 | sms5 | sms1* | 22 | 158 | 512 | 128* | standard* | 50* | 11% | 22:00-06:00* | 30 h | 2.3 h |
-| loc063 | sms5 | sms1* | 7 | 19 | 64 | 16* | standard* | 50* | 27% | 22:00-06:00* | 3 days | 7.4 h |
-| loc064 | sms5 | sms1* | 15 | 39 | 128 | 32* | standard* | 50* | 29% | 22:00-06:00* | 3 days | 8 h |
-| loc065 | sms5 | sms1* | 27 | 475 | 1536 | 384* | standard* | 50* | 4% | 22:00-06:00* | 30 h | 0.9 h |
-| loc066 | sms5 | sms1* | 9 | 60 | 64 | 16* | minimal* | 50* | 12% | 22:00-06:00* | 17 days | 1.5 h |
-| loc067 | sms5 | sms1* | 14 | 79 | 256 | 64* | standard* | 50* | 14% | 22:00-06:00* | 30 h | 3.1 h |
-| loc068 | sms5 | sms1* | 11 | 60 | 64 | 16* | minimal* | 50* | 14% | 22:00-06:00* | 17 days | 1.8 h |
-| loc069 | sms5 | sms1* | 12 | 39 | 128 | 32* | standard* | 50* | 23% | 22:00-06:00* | 3 days | 5.8 h |
-| loc070 | sms5 | sms1* | 16 | 158 | 512 | 128* | standard* | 50* | 8% | 22:00-06:00* | 30 h | 1.6 h |
+| Location | SMS | Standby | Endpoints | Cap carries up to | Link | EDR cap | Telemetry | Events/s per endpoint | Planned use of cap | Window |
+|---|---|---|---|---|---|---|---|---|---|---|
+| loc001 | sms1 | sms2* | 13 | 33 | 64 | 16* | standard* | 50* | 30% | 22:00-06:00* |
+| loc002 | sms1 | sms2* | 8 | 33 | 64 | 16* | standard* | 50* | 18% | 22:00-06:00* |
+| loc003 | sms1 | sms2* | 20 | 67 | 128 | 32* | standard* | 50* | 22% | 22:00-06:00* |
+| loc004 | sms1 | sms2* | 10 | 33 | 64 | 16* | standard* | 50* | 23% | 22:00-06:00* |
+| loc005 | sms1 | sms2* | 16 | 134 | 256 | 64* | standard* | 50* | 9% | 22:00-06:00* |
+| loc006 | sms1 | sms2* | 22 | 269 | 512 | 128* | standard* | 50* | 6% | 22:00-06:00* |
+| loc007 | sms1 | sms2* | 7 | 33 | 64 | 16* | standard* | 50* | 16% | 22:00-06:00* |
+| loc008 | sms1 | sms2* | 15 | 67 | 128 | 32* | standard* | 50* | 17% | 22:00-06:00* |
+| loc009 | sms1 | sms2* | 27 | 809 | 1536 | 384* | standard* | 50* | 2% | 22:00-06:00* |
+| loc010 | sms1 | sms2* | 9 | 33 | 64 | 16* | standard* | 50* | 21% | 22:00-06:00* |
+| loc011 | sms1 | sms2* | 14 | 134 | 256 | 64* | standard* | 50* | 8% | 22:00-06:00* |
+| loc012 | sms1 | sms2* | 11 | 33 | 64 | 16* | standard* | 50* | 25% | 22:00-06:00* |
+| loc013 | sms1 | sms2* | 12 | 67 | 128 | 32* | standard* | 50* | 13% | 22:00-06:00* |
+| loc014 | sms1 | sms2* | 16 | 269 | 512 | 128* | standard* | 50* | 4% | 22:00-06:00* |
+| loc015 | sms2 | sms3* | 13 | 33 | 64 | 16* | standard* | 50* | 30% | 22:00-06:00* |
+| loc016 | sms2 | sms3* | 8 | 33 | 64 | 16* | standard* | 50* | 18% | 22:00-06:00* |
+| loc017 | sms2 | sms3* | 20 | 67 | 128 | 32* | standard* | 50* | 22% | 22:00-06:00* |
+| loc018 | sms2 | sms3* | 10 | 33 | 64 | 16* | standard* | 50* | 23% | 22:00-06:00* |
+| loc019 | sms2 | sms3* | 16 | 134 | 256 | 64* | standard* | 50* | 9% | 22:00-06:00* |
+| loc020 | sms2 | sms3* | 22 | 269 | 512 | 128* | standard* | 50* | 6% | 22:00-06:00* |
+| loc021 | sms2 | sms3* | 7 | 33 | 64 | 16* | standard* | 50* | 16% | 22:00-06:00* |
+| loc022 | sms2 | sms3* | 15 | 67 | 128 | 32* | standard* | 50* | 17% | 22:00-06:00* |
+| loc023 | sms2 | sms3* | 27 | 809 | 1536 | 384* | standard* | 50* | 2% | 22:00-06:00* |
+| loc024 | sms2 | sms3* | 9 | 33 | 64 | 16* | standard* | 50* | 21% | 22:00-06:00* |
+| loc025 | sms2 | sms3* | 14 | 134 | 256 | 64* | standard* | 50* | 8% | 22:00-06:00* |
+| loc026 | sms2 | sms3* | 11 | 33 | 64 | 16* | standard* | 50* | 25% | 22:00-06:00* |
+| loc027 | sms2 | sms3* | 12 | 67 | 128 | 32* | standard* | 50* | 13% | 22:00-06:00* |
+| loc028 | sms2 | sms3* | 16 | 269 | 512 | 128* | standard* | 50* | 4% | 22:00-06:00* |
+| loc029 | sms3 | sms4* | 13 | 33 | 64 | 16* | standard* | 50* | 30% | 22:00-06:00* |
+| loc030 | sms3 | sms4* | 8 | 33 | 64 | 16* | standard* | 50* | 18% | 22:00-06:00* |
+| loc031 | sms3 | sms4* | 20 | 67 | 128 | 32* | standard* | 50* | 22% | 22:00-06:00* |
+| loc032 | sms3 | sms4* | 10 | 33 | 64 | 16* | standard* | 50* | 23% | 22:00-06:00* |
+| loc033 | sms3 | sms4* | 16 | 134 | 256 | 64* | standard* | 50* | 9% | 22:00-06:00* |
+| loc034 | sms3 | sms4* | 22 | 269 | 512 | 128* | standard* | 50* | 6% | 22:00-06:00* |
+| loc035 | sms3 | sms4* | 7 | 33 | 64 | 16* | standard* | 50* | 16% | 22:00-06:00* |
+| loc036 | sms3 | sms4* | 15 | 67 | 128 | 32* | standard* | 50* | 17% | 22:00-06:00* |
+| loc037 | sms3 | sms4* | 27 | 809 | 1536 | 384* | standard* | 50* | 2% | 22:00-06:00* |
+| loc038 | sms3 | sms4* | 9 | 33 | 64 | 16* | standard* | 50* | 21% | 22:00-06:00* |
+| loc039 | sms3 | sms4* | 14 | 134 | 256 | 64* | standard* | 50* | 8% | 22:00-06:00* |
+| loc040 | sms3 | sms4* | 11 | 33 | 64 | 16* | standard* | 50* | 25% | 22:00-06:00* |
+| loc041 | sms3 | sms4* | 12 | 67 | 128 | 32* | standard* | 50* | 13% | 22:00-06:00* |
+| loc042 | sms3 | sms4* | 16 | 269 | 512 | 128* | standard* | 50* | 4% | 22:00-06:00* |
+| loc043 | sms4 | sms5* | 13 | 33 | 64 | 16* | standard* | 50* | 30% | 22:00-06:00* |
+| loc044 | sms4 | sms5* | 8 | 33 | 64 | 16* | standard* | 50* | 18% | 22:00-06:00* |
+| loc045 | sms4 | sms5* | 20 | 67 | 128 | 32* | standard* | 50* | 22% | 22:00-06:00* |
+| loc046 | sms4 | sms5* | 10 | 33 | 64 | 16* | standard* | 50* | 23% | 22:00-06:00* |
+| loc047 | sms4 | sms5* | 16 | 134 | 256 | 64* | standard* | 50* | 9% | 22:00-06:00* |
+| loc048 | sms4 | sms5* | 22 | 269 | 512 | 128* | standard* | 50* | 6% | 22:00-06:00* |
+| loc049 | sms4 | sms5* | 7 | 33 | 64 | 16* | standard* | 50* | 16% | 22:00-06:00* |
+| loc050 | sms4 | sms5* | 15 | 67 | 128 | 32* | standard* | 50* | 17% | 22:00-06:00* |
+| loc051 | sms4 | sms5* | 27 | 809 | 1536 | 384* | standard* | 50* | 2% | 22:00-06:00* |
+| loc052 | sms4 | sms5* | 9 | 33 | 64 | 16* | standard* | 50* | 21% | 22:00-06:00* |
+| loc053 | sms4 | sms5* | 14 | 134 | 256 | 64* | standard* | 50* | 8% | 22:00-06:00* |
+| loc054 | sms4 | sms5* | 11 | 33 | 64 | 16* | standard* | 50* | 25% | 22:00-06:00* |
+| loc055 | sms4 | sms5* | 12 | 67 | 128 | 32* | standard* | 50* | 13% | 22:00-06:00* |
+| loc056 | sms4 | sms5* | 16 | 269 | 512 | 128* | standard* | 50* | 4% | 22:00-06:00* |
+| loc057 | sms5 | sms1* | 13 | 33 | 64 | 16* | standard* | 50* | 30% | 22:00-06:00* |
+| loc058 | sms5 | sms1* | 8 | 33 | 64 | 16* | standard* | 50* | 18% | 22:00-06:00* |
+| loc059 | sms5 | sms1* | 20 | 67 | 128 | 32* | standard* | 50* | 22% | 22:00-06:00* |
+| loc060 | sms5 | sms1* | 10 | 33 | 64 | 16* | standard* | 50* | 23% | 22:00-06:00* |
+| loc061 | sms5 | sms1* | 16 | 134 | 256 | 64* | standard* | 50* | 9% | 22:00-06:00* |
+| loc062 | sms5 | sms1* | 22 | 269 | 512 | 128* | standard* | 50* | 6% | 22:00-06:00* |
+| loc063 | sms5 | sms1* | 7 | 33 | 64 | 16* | standard* | 50* | 16% | 22:00-06:00* |
+| loc064 | sms5 | sms1* | 15 | 67 | 128 | 32* | standard* | 50* | 17% | 22:00-06:00* |
+| loc065 | sms5 | sms1* | 27 | 809 | 1536 | 384* | standard* | 50* | 2% | 22:00-06:00* |
+| loc066 | sms5 | sms1* | 9 | 33 | 64 | 16* | standard* | 50* | 21% | 22:00-06:00* |
+| loc067 | sms5 | sms1* | 14 | 134 | 256 | 64* | standard* | 50* | 8% | 22:00-06:00* |
+| loc068 | sms5 | sms1* | 11 | 33 | 64 | 16* | standard* | 50* | 25% | 22:00-06:00* |
+| loc069 | sms5 | sms1* | 12 | 67 | 128 | 32* | standard* | 50* | 13% | 22:00-06:00* |
+| loc070 | sms5 | sms1* | 16 | 269 | 512 | 128* | standard* | 50* | 4% | 22:00-06:00* |

@@ -25,14 +25,15 @@
 ### WAN behaviour (measured)
 - New CI job *wan* measures a location under a satellite-like link (600 ms, 1 % loss), a 1,000-event
   burst and a 15-minute silent outage: `docs/wan-measurements.md`.
-- **Fixed: events lost during a link outage.** The relay accepted agent connections while no SMS was
-  reachable, so agents sent buffered events into a dead link (1,737 of 3,240 events lost in the first
-  measurement). The relay now refuses agents while no SMS is reachable, marks an SMS down after one failed
-  connection, and rechecks it every 20 s.
-- Planner: agent buffer sized for `outage_hours` (default 24); new report columns *Outage cover* and
-  *Catch-up*; with `telemetry: auto` the richest level that sends a location's outage backlog within
-  `max_catchup_hours` (default 8) is chosen. Planning figure per event raised from 180 to the measured
-  500 bytes; per-agent event rate never below 50/s (Wazuh's minimum, which ignored lower settings).
+- **Found: events lost during a link outage** (a Wazuh agent limitation). In a 15-minute silent outage about
+  half the events an endpoint produced never arrived: the agent drops events while it cannot reach a manager.
+  The relay now refuses agents while no SMS is reachable and rechecks a down SMS every 20 s (so nothing is
+  sent into a dead link and the link is used again within seconds); the loss stayed about the same in three
+  runs (47-54 %). Options in `docs/gaps.md`.
+- Measured on a quiet 32 kbit/s link: 205 bytes per small event on the wire; 1.7 s median from event to
+  alert over 600 ms delay and 1 % loss; about 3 minutes of busy link after agents restart.
+- Planner: planning figure per event raised from 180 to 250 bytes (the measured 205 is for small events);
+  per-agent event rate never below 50/s, Wazuh's minimum, which silently replaced lower settings.
 
 ### Fixed
 - File integrity rules used the alert field names (`syscheck.path`, `syscheck.sha256_after`) that rules
