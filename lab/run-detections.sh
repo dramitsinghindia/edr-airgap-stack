@@ -20,6 +20,10 @@ finish() {
   cp "$STATE/attack-results.json" "$ART/" 2>/dev/null || true
   $DC exec -T master cat /var/ossec/logs/ossec.log > "$ART/master-ossec.log" 2>/dev/null || true
   $DC exec -T master cat /var/ossec/logs/alerts/alerts.json > "$ART/master-alerts.json" 2>/dev/null || true
+  if [ "$rc" -ne 0 ]; then
+    echo "--- manager errors"; grep -E "ERROR|CRITICAL" "$ART/master-ossec.log" | tail -40 || true
+    $DC logs --no-color --tail 40 master 2>&1 || true
+  fi
   [ "${KEEP:-0}" = "1" ] || $DC down -v --remove-orphans
   exit "$rc"
 }

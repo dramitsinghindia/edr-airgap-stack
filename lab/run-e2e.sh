@@ -47,7 +47,7 @@ for a in agent1 agent2; do
   $DC exec -T "$a" cat /var/log/velociraptor-client.log > "$ART/$a-velociraptor.log" 2>/dev/null || true
 done
 $DC exec -T velo1 sh -c 'cat /data/frontend.log /data/forwarder.log' > "$ART/velo1.log" 2>/dev/null || true
-cp "$STATE"/bandwidth-*.json "$STATE"/wan-*.json "$ART/" 2>/dev/null || true
+cp "$STATE"/bandwidth-*.json "$STATE"/wan-*.json "$STATE"/decoy-*.json "$STATE"/attack-results.json "$ART/" 2>/dev/null || true
 }
 
 finish() {

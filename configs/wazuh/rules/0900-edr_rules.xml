@@ -121,6 +121,23 @@
     <group>edr_ransomware,edr_auto_isolate,</group>
   </rule>
 
+  <!-- Ransomware decoys (edrctl policy key decoys.enabled; files placed by the installers). Nothing
+       legitimate writes to them: reading is not reported, any change, deletion or rename is. -->
+  <rule id="100310" level="15">
+    <if_sid>550,553</if_sid>
+    <field name="syscheck.path" type="pcre2">(?i)[\\/](!0000|zzzz)-edr-decoy\.(docx|xlsx|pdf)$</field>
+    <description>Ransomware decoy $(syscheck.path) changed or deleted - isolating endpoint</description>
+    <mitre><id>T1486</id></mitre>
+    <group>edr_ransomware,edr_decoy,edr_auto_isolate,</group>
+  </rule>
+  <rule id="100311" level="15">
+    <if_sid>554</if_sid>
+    <field name="syscheck.path" type="pcre2">(?i)[\\/](!0000|zzzz)-edr-decoy\.(docx|xlsx|pdf)[.~_-][^\\/]+$</field>
+    <description>Ransomware decoy renamed to $(syscheck.path) (encrypted copy) - isolating endpoint</description>
+    <mitre><id>T1486</id></mitre>
+    <group>edr_ransomware,edr_decoy,edr_auto_isolate,</group>
+  </rule>
+
   <!-- ===================== Lateral movement / credential access ===================== -->
   <rule id="100400" level="10" frequency="8" timeframe="120">
     <if_matched_sid>60122</if_matched_sid>

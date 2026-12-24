@@ -1,6 +1,6 @@
 #!/bin/sh
 # macOS 14 Sonoma / 15 Sequoia / 26 Tahoe endpoint install from the location relay (spec 4A.8).
-#   sudo ./install-edr-agent.sh --relay IP --password-file FILE [--group LOCATION] [--standby-relay IP] [--source DIR]
+#   sudo ./install-edr-agent.sh --relay IP --password-file FILE [--group LOCATION] [--standby-relay IP] [--source DIR] [--no-decoys]
 # Normally run by the single-file package (<short>-edr-agent-macos.run), which passes --source.
 # Wazuh agent (.pkg, Apple-notarised), Velociraptor client (launchd), isolation via pf anchor.
 # NGAV on macOS is Apple XProtect (built in, updated through the purchaser's macOS update process);
@@ -8,12 +8,12 @@
 # Deploy at scale with the purchaser's MDM; grant Full Disk Access to wazuh-agent and velociraptor
 # (installed as /usr/local/sbin/<short>-responder) through an MDM PPPC profile (docs/deployment-runbook.md).
 set -eu
-RELAY="" STANDBY="" GROUP="" PASSFILE="" SOURCE="" VELO_VERSION=${VELO_VERSION:-0.77.4} WAZUH_VERSION=${WAZUH_VERSION:-4.14.12}
+RELAY="" STANDBY="" GROUP="" PASSFILE="" SOURCE="" DECOYS=1 DRY=0 VELO_VERSION=${VELO_VERSION:-0.77.4} WAZUH_VERSION=${WAZUH_VERSION:-4.14.12}
 while [ $# -gt 0 ]; do
   case "$1" in
     --relay) RELAY=$2; shift 2 ;; --standby-relay) STANDBY=$2; shift 2 ;;
     --group) GROUP=$2; shift 2 ;; --password-file) PASSFILE=$2; shift 2 ;;
-    --source) SOURCE=$2; shift 2 ;;
+    --source) SOURCE=$2; shift 2 ;; --no-decoys) DECOYS=0; shift ;;
     *) sed -n '2,10p' "$0"; exit 2 ;;
   esac
 done
@@ -94,5 +94,26 @@ cat > "/Library/LaunchDaemons/$LABEL.plist" <<PL
 </dict></plist>
 PL
 launchctl bootstrap system "/Library/LaunchDaemons/$LABEL.plist" 2>/dev/null || launchctl load -w "/Library/LaunchDaemons/$LABEL.plist"
+# Ransomware decoys: files the agent watches in real time (policy key decoys.enabled); changing,
+# deleting or renaming one isolates the endpoint (rules 100310/100311). Owned like their folder so a
+# process running as that user can reach them. /Users/*/Documents covers existing users. Created once,
+# never rewritten (that would trigger them). Names kept in step with edrctl policy.py (DECOY_NAMES).
+place_decoys() {
+  for d in "$@"; do
+    [ -d "$d" ] || continue
+    owner=$(stat -c %u:%g "$d" 2>/dev/null || stat -f %u:%g "$d")
+    for f in '!0000-edr-decoy.docx' '!0000-edr-decoy.pdf' 'zzzz-edr-decoy.xlsx'; do
+      [ -e "$d/$f" ] && continue
+      if [ "$DRY" -eq 1 ]; then echo "+ decoy $d/$f"; continue; fi
+      case "$f" in
+        *.pdf) printf '%%PDF-1.7\n%%\342\343\317\323\n' ;;
+        *) printf 'PK\003\004\024\000\006\000' ;;
+      esac > "$d/$f"
+      head -c 24576 /dev/urandom >> "$d/$f"
+      chown "$owner" "$d/$f"; chmod 0644 "$d/$f"
+    done
+  done
+}
+[ "$DECOYS" -eq 1 ] && place_decoys /Users/Shared /Users/*/Documents
 "$D/bin/wazuh-control" restart
 echo "[$PRODUCT install] done"

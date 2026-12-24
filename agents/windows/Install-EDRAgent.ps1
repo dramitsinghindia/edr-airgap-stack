@@ -32,7 +32,8 @@ param(
     [string]$WazuhVersion = '4.14.12',
     [string]$VelociraptorVersion = '0.77.4',
     [switch]$BlockUsbStorageWrite,
-    [switch]$ControlledFolderAccessAuditOnly
+    [switch]$ControlledFolderAccessAuditOnly,
+    [switch]$NoDecoys                      # do not place ransomware decoy files
 )
 
 $ErrorActionPreference = 'Stop'
@@ -250,6 +251,30 @@ if ($BlockUsbStorageWrite -and $PSCmdlet.ShouldProcess('Removable storage', 'den
     $k = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\RemovableStorageDevices\{53f5630d-b6bf-11d0-94f2-00a0c91efb8b}'
     New-Item -Force -Path $k | Out-Null
     Set-ItemProperty -Path $k -Name Deny_Write -Value 1 -Type DWord
+}
+
+# ---------------------------------------------------------------- ransomware decoys
+# Hidden files the agent watches in real time (policy key decoys.enabled); changing, deleting or
+# renaming one isolates the endpoint (rules 100310/100311). The Default profile gets them too, so new
+# user profiles start with them. Created once and never rewritten: rewriting would trigger them.
+# Names are kept in step with edrctl policy.py (DECOY_NAMES).
+$DecoyNames = '!0000-edr-decoy.docx', '!0000-edr-decoy.pdf', 'zzzz-edr-decoy.xlsx'
+if (-not $NoDecoys) {
+    $profiles = Get-ChildItem -Path (Join-Path $env:SystemDrive 'Users') -Directory -Force -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -notin 'Public', 'All Users', 'Default User' } | ForEach-Object { Join-Path $_.FullName 'Documents' }
+    $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+    foreach ($dir in @(Join-Path $env:PUBLIC 'Documents') + @($profiles)) {
+        if (-not (Test-Path -LiteralPath $dir -PathType Container)) { continue }
+        foreach ($name in $DecoyNames) {
+            $file = Join-Path $dir $name
+            if ((Test-Path -LiteralPath $file) -or -not $PSCmdlet.ShouldProcess($file, 'place ransomware decoy')) { continue }
+            $head = if ($name -like '*.pdf') { [Text.Encoding]::ASCII.GetBytes("%PDF-1.7`n") } else { [byte[]](0x50, 0x4B, 3, 4, 20, 0, 6, 0) }
+            $body = [byte[]]::new(24576)
+            $rng.GetBytes($body)
+            [IO.File]::WriteAllBytes($file, [byte[]]($head + $body))
+            (Get-Item -LiteralPath $file -Force).Attributes = 'Hidden, Archive'
+        }
+    }
 }
 
 # ---------------------------------------------------------------- start

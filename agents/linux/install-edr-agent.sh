@@ -4,14 +4,14 @@
 #
 #   install-edr-agent.sh --relay 10.101.1.5 --password-file /path/authd.pass \
 #                        [--group LOCATION] [--standby-relay IP] [--sms IP] [--name HOST] [--containers]
-#                        [--no-clamav] [--source DIR] [--dry-run]
+#                        [--no-clamav] [--no-decoys] [--source DIR] [--dry-run]
 # Normally run by the single-file package (<short>-edr-agent-linux-<arch>.run), which passes --source.
 #
 # Everything is fetched from http://<relay>:8080/ (the verified, published bundle): no internet,
 # and packages are not pulled across the WAN once per endpoint. Supports RHEL/Rocky/Alma/Oracle
 # 8-10, Ubuntu 20.04-24.04, Debian 11-13, SLES 12/15 (spec Table 4A). No reboot required.
 set -eu
-RELAY="" STANDBY="" SMS="" GROUP="" PASSFILE="" NAME="" CONTAINERS=0 CLAMAV=1 DRY=0 SOURCE=""
+RELAY="" STANDBY="" SMS="" GROUP="" PASSFILE="" NAME="" CONTAINERS=0 CLAMAV=1 DECOYS=1 DRY=0 SOURCE=""
 WAZUH_VERSION=${WAZUH_VERSION:-4.14.12}
 VELO_VERSION=${VELO_VERSION:-0.77.4}
 
@@ -25,6 +25,7 @@ while [ $# -gt 0 ]; do
     --password-file) PASSFILE=$2; shift 2 ;;
     --name) NAME=$2; shift 2 ;;
     --containers) CONTAINERS=1; shift ;;
+    --no-decoys) DECOYS=0; shift ;;
     --no-clamav) CLAMAV=0; shift ;;
     --source) SOURCE=$2; shift 2 ;;
     --dry-run) DRY=1; shift ;;
@@ -213,6 +214,31 @@ if [ "$CONTAINERS" -eq 1 ]; then
   fetch "edr-config/falco/falco.edr.yaml" "$TMP/falco.edr.yaml"
   run install -m 0644 "$TMP/falco.edr.yaml" /etc/falco/config.d/falco.edr.yaml
   run systemctl enable --now falco-modern-bpf.service || run systemctl enable --now falco
+fi
+
+# Ransomware decoys: files the agent watches in real time (policy key decoys.enabled); changing,
+# deleting or renaming one isolates the endpoint (rules 100310/100311). Owned like their folder so a
+# process running as that user can reach them. /etc/skel gives new users their own. Created once,
+# never rewritten (that would trigger them). Names kept in step with edrctl policy.py (DECOY_NAMES).
+place_decoys() {
+  for d in "$@"; do
+    [ -d "$d" ] || continue
+    owner=$(stat -c %u:%g "$d" 2>/dev/null || stat -f %u:%g "$d")
+    for f in '!0000-edr-decoy.docx' '!0000-edr-decoy.pdf' 'zzzz-edr-decoy.xlsx'; do
+      [ -e "$d/$f" ] && continue
+      if [ "$DRY" -eq 1 ]; then echo "+ decoy $d/$f"; continue; fi
+      case "$f" in
+        *.pdf) printf '%%PDF-1.7\n%%\342\343\317\323\n' ;;
+        *) printf 'PK\003\004\024\000\006\000' ;;
+      esac > "$d/$f"
+      head -c 24576 /dev/urandom >> "$d/$f"
+      chown "$owner" "$d/$f"; chmod 0644 "$d/$f"
+    done
+  done
+}
+if [ "$DECOYS" -eq 1 ]; then
+  log "ransomware decoys"
+  place_decoys /root /srv /opt /etc/skel /home/*
 fi
 
 log "starting services"

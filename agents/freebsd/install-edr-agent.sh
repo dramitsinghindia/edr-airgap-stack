@@ -1,17 +1,18 @@
 #!/bin/sh
 # FreeBSD 13.x / 14.x endpoint install from the location relay (spec Table 4A row 4A.9: Core capability).
-#   install-edr-agent.sh --relay IP --password-file FILE [--group LOCATION] [--standby-relay IP] [--source DIR] [--dry-run]
+#   install-edr-agent.sh --relay IP --password-file FILE [--group LOCATION] [--standby-relay IP] [--source DIR] [--no-decoys] [--dry-run]
 # Normally run by the single-file package (<short>-edr-agent-freebsd-amd64.run), which passes --source.
 # Wazuh agent comes from the FreeBSD package security/wazuh-agent served by the purchaser's internal
 # pkg mirror (or a .pkg file in the bundle under freebsd/); Velociraptor from the bundle (static
 # freebsd-amd64 build); ClamAV from the internal pkg mirror. Isolation uses the pf anchor "edr_isolation".
 set -eu
-RELAY="" STANDBY="" GROUP="" PASSFILE="" DRY=0 SOURCE="" VELO_VERSION=${VELO_VERSION:-0.77.4}
+RELAY="" STANDBY="" GROUP="" PASSFILE="" DRY=0 DECOYS=1 SOURCE="" VELO_VERSION=${VELO_VERSION:-0.77.4}
 while [ $# -gt 0 ]; do
   case "$1" in
     --relay) RELAY=$2; shift 2 ;; --standby-relay) STANDBY=$2; shift 2 ;;
     --group) GROUP=$2; shift 2 ;; --password-file) PASSFILE=$2; shift 2 ;;
     --source) SOURCE=$2; shift 2 ;;
+    --no-decoys) DECOYS=0; shift ;;
     --dry-run) DRY=1; shift ;; *) sed -n '2,8p' "$0"; exit 2 ;;
   esac
 done
@@ -106,6 +107,27 @@ RCFILE
 fi
 run sysrc wazuh_agent_enable=YES "${RC}_enable=YES" clamav_clamd_enable=YES clamav_freshclam_enable=YES
 run service pf start
+# Ransomware decoys: files the agent watches in real time (policy key decoys.enabled); changing,
+# deleting or renaming one isolates the endpoint (rules 100310/100311). Owned like their folder so a
+# process running as that user can reach them. /etc/skel gives new users their own. Created once,
+# never rewritten (that would trigger them). Names kept in step with edrctl policy.py (DECOY_NAMES).
+place_decoys() {
+  for d in "$@"; do
+    [ -d "$d" ] || continue
+    owner=$(stat -c %u:%g "$d" 2>/dev/null || stat -f %u:%g "$d")
+    for f in '!0000-edr-decoy.docx' '!0000-edr-decoy.pdf' 'zzzz-edr-decoy.xlsx'; do
+      [ -e "$d/$f" ] && continue
+      if [ "$DRY" -eq 1 ]; then echo "+ decoy $d/$f"; continue; fi
+      case "$f" in
+        *.pdf) printf '%%PDF-1.7\n%%\342\343\317\323\n' ;;
+        *) printf 'PK\003\004\024\000\006\000' ;;
+      esac > "$d/$f"
+      head -c 24576 /dev/urandom >> "$d/$f"
+      chown "$owner" "$d/$f"; chmod 0644 "$d/$f"
+    done
+  done
+}
+[ "$DECOYS" -eq 1 ] && place_decoys /root /usr/share/skel /home/*
 run service wazuh-agent start
 run service "$RC" start
 run service clamav_freshclam start
