@@ -183,3 +183,30 @@ jobs:
           name: e2e-artifacts
           path: e2e-artifacts/
           retention-days: 14
+
+  wan:
+    needs: [unit]
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Prepare host
+        run: |
+          sudo sysctl -w vm.max_map_count=262144
+          sudo apt-get update -q && sudo apt-get install -y -q gnupg openssh-client
+          pip install ./edrctl jinja2 pytest pyyaml
+          docker compose version
+      - name: WAN suite (impaired link, burst, outage)
+        env:
+          ARTIFACTS_DIR: ${{ github.workspace }}/wan-artifacts
+          LAB_TESTS: test_10_wan.py
+        run: lab/run-e2e.sh
+      - name: Upload lab logs and measurements
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wan-artifacts
+          path: wan-artifacts/
+          retention-days: 14

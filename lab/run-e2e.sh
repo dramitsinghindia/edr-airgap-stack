@@ -2,6 +2,8 @@
 # End-to-end test run of the EDR stack lab. Used by CI (.github/workflows/ci.yml) and by hand:
 #   lab/run-e2e.sh            build, start, test, collect logs, tear down
 #   KEEP=1 lab/run-e2e.sh     leave the lab running afterwards
+#   LAB_TESTS="test_10_wan.py" lab/run-e2e.sh   run only these test files (the WAN suite is not in
+#                                               the default run: it takes about 45 minutes)
 # Needs: docker compose v2, python3 with edrctl + jinja2 + pytest, gpg, ssh-keygen, openssl.
 set -eu
 cd "$(dirname "$0")"
@@ -45,7 +47,7 @@ for a in agent1 agent2; do
   $DC exec -T "$a" cat /var/log/velociraptor-client.log > "$ART/$a-velociraptor.log" 2>/dev/null || true
 done
 $DC exec -T velo1 sh -c 'cat /data/frontend.log /data/forwarder.log' > "$ART/velo1.log" 2>/dev/null || true
-cp "$STATE"/bandwidth-*.json "$ART/" 2>/dev/null || true
+cp "$STATE"/bandwidth-*.json "$STATE"/wan-*.json "$ART/" 2>/dev/null || true
 }
 
 finish() {
@@ -84,4 +86,9 @@ log "starting endpoints"
 $DC --profile agents up -d agent1 agent2
 
 log "running end-to-end tests"
-python3 -m pytest "$LAB/tests" -v --junitxml="$ART/e2e-junit.xml" -o cache_dir="$STATE/.pytest"
+if [ -n "${LAB_TESTS:-}" ]; then
+  set --; for t in $LAB_TESTS; do set -- "$@" "$LAB/tests/$t"; done
+else
+  set -- "$LAB/tests" --ignore="$LAB/tests/test_10_wan.py"
+fi
+python3 -m pytest "$@" -v --junitxml="$ART/e2e-junit.xml" -o cache_dir="$STATE/.pytest"
