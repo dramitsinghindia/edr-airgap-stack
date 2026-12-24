@@ -99,7 +99,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.13" }
       - name: Tools
-        run: sudo apt-get update -q && sudo apt-get install -y -q nsis && pip install pyyaml jinja2
+        run: sudo apt-get update -q && sudo apt-get install -y -q nsis && pip install pyyaml jinja2 ./edrctl
       - name: Build the single-file agent packages and check the POSIX ones
         run: sudo env "PATH=$PATH" OUT="$PWD/agent-packages" sh tests/test_agent_packages.sh
       - uses: actions/upload-artifact@v4
