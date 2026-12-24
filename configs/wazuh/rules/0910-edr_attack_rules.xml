@@ -108,7 +108,7 @@
   <!-- ===================== Defense evasion ===================== -->
   <rule id="101030" level="12">
     <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
-    <field name="win.eventdata.commandLine" type="pcre2">(?i)(set|add)-mppreference\b.*(-disable\w*\s+(\$true|1)|-exclusion(path|process|extension))</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)(set|add)-mppreference\b.*(-disable\w*\s+(\x24true|1)|-exclusion(path|process|extension))</field>
     <description>Defender protection turned off or excluded from PowerShell: $(win.eventdata.commandLine)</description>
     <mitre><id>T1562.001</id></mitre>
   </rule>

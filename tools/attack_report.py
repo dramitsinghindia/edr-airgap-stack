@@ -83,6 +83,29 @@ def layer(results: list[dict]) -> dict:
     }
 
 
+def check_rules() -> list[str]:
+    """Problems that stop wazuh-analysisd from starting: malformed XML, undeclared $variables, duplicate ids."""
+    import re
+    import xml.etree.ElementTree as ET
+    problems, ids = [], {}
+    for f in sorted((ROOT / "configs" / "wazuh" / "rules").glob("*.xml")):
+        text = f.read_text()
+        try:
+            ET.fromstring(f"<root>{text}</root>")
+        except ET.ParseError as exc:
+            problems.append(f"{f.name}: {exc}")
+        declared = set(re.findall(r'<var name="([A-Za-z_][A-Za-z0-9_]*)"', text))
+        for m in re.finditer(r"\$([A-Za-z_][A-Za-z0-9_]*)", text):
+            if m.group(1) not in declared:
+                line = text.count("\n", 0, m.start()) + 1
+                problems.append(f"{f.name}:{line}: ${m.group(1)} is read as an XML variable (write \\x24 for a literal $)")
+        for rid in re.findall(r'<rule id="(\d+)"', text):
+            if rid in ids:
+                problems.append(f"{f.name}: rule id {rid} also in {ids[rid]}")
+            ids[rid] = f.name
+    return problems
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("results", nargs="?")
@@ -98,7 +121,12 @@ def main() -> int:
         print(f"unknown tactic in {bad}; use one of {TACTICS}")
         return 1
     if a.check:
-        print(f"{len(cases)} detection cases OK")
+        problems = check_rules()
+        for p in problems:
+            print(p)
+        if problems:
+            return 1
+        print(f"{len(cases)} detection cases and {len(list((ROOT / 'configs/wazuh/rules').glob('*.xml')))} rules files OK")
         return 0
     if not a.results:
         ap.error("RESULTS.json is required")
