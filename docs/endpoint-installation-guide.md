@@ -46,6 +46,7 @@ KavachEDR-Setup.exe /S /RELAY=10.101.1.5 /PASSWORDFILE=\\server\edr$\authd.pass
 | `/RELAY=` | Relay address (required) |
 | `/PASSWORDFILE=` or `/PASSWORD=` | Enrollment password (required; prefer the file) |
 | `/GROUP=`, `/STANDBY=` | Override the location group or standby relay the relay reports (rarely needed) |
+| `/NODECOYS` | Do not place the ransomware decoy files (servers where the administrator asks for it) |
 | `/WHATIF` | Show what would be done, change nothing (use on a test machine first) |
 
 Exit codes: **0** installed, **1** installation failed, **2** relay or password missing. The log is
@@ -58,11 +59,20 @@ sudo sh kavach-edr-agent-linux-x86_64.run --relay 10.101.1.5 --password-file /ro
 ```
 
 * On Docker or Kubernetes hosts, add `--containers`.
+* `--no-decoys` leaves out the ransomware decoy files (only when the administrator asks for it).
 * On macOS, deploy through your MDM together with a privacy profile (PPPC) that grants Full Disk Access to
   the agent and to `/usr/local/sbin/kavach-responder` (your administrator provides it).
 * `--dry-run` (Linux, FreeBSD) shows what would be done. `--extract DIR` only unpacks the file.
 * The file checks every part of itself before it starts; "package damaged" means the download is
   incomplete or was changed: download it again.
+
+## The decoy files
+
+Setup places three hidden files, `!0000-edr-decoy.docx`, `!0000-edr-decoy.pdf` and `zzzz-edr-decoy.xlsx`,
+in each user's Documents folder and in Public Documents (Linux: `/root`, each home folder, `/srv`,
+`/opt`). They are bait for ransomware. **Do not open-and-save, move, rename or delete them**: the
+computer is cut off from the network at once (only the EDR stays connected) until the SOC releases it.
+Opening one to look at it is harmless. If a user asks about them, they belong to the security software.
 
 ## Check that it worked
 
@@ -95,9 +105,13 @@ command. It upgrades in place; the computer keeps its identity in the console.
 Removal is restricted: computers without the agent are reported as unmanaged. If the administrator asks you to
 remove it:
 
+Stop the agent **before** anything else: deleting a decoy file while it runs isolates the computer.
+
 **Windows** (as administrator)
 
 ```powershell
+Stop-Service WazuhSvc
+Get-ChildItem C:\Users\*\Documents\*edr-decoy* -Force | Remove-Item -Force
 Stop-Service kavach-responder; sc.exe delete kavach-responder
 Remove-Item -Recurse -Force "C:\Program Files\Kavach EDR"
 & "$env:WINDIR\Sysmon64.exe" -u
@@ -110,6 +124,8 @@ MSI from `http://<relay>:8080/wazuh-packages/`).
 **Linux**
 
 ```sh
+sudo systemctl stop wazuh-agent
+sudo rm -f /root/*edr-decoy* /home/*/*edr-decoy* /srv/*edr-decoy* /opt/*edr-decoy* /etc/skel/*edr-decoy*
 sudo systemctl disable --now kavach-responder
 sudo rm -rf /etc/systemd/system/kavach-responder.service /usr/local/bin/kavach-responder /etc/kavach-responder
 sudo apt-get remove --purge wazuh-agent      # or: sudo dnf remove wazuh-agent / sudo zypper remove wazuh-agent

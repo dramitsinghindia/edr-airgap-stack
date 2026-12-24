@@ -69,6 +69,14 @@ and again on Windows endpoints.
 Yes: relay-to-SMS traffic runs in a mutually authenticated TLS 1.3 tunnel, update transfers over SSH, and the
 agent protocol itself is encrypted.
 
+**What are the files named `!0000-edr-decoy` and `zzzz-edr-decoy`?** Ransomware bait placed by the
+installer. Nothing legitimate changes them, so a change, deletion or rename isolates the computer at once
+(alert 100310/100311). Opening one is harmless. See [the user manual](user-manual.md#ransomware-decoys).
+
+**How do we know the detections work?** Every change runs 59 attack-technique cases and 16 everyday-admin
+cases through a manager with the production rules; CI fails if a technique is missed or routine work
+alerts. Results: [attack-coverage.md](attack-coverage.md); method: [detections.md](detections.md).
+
 **Can analysts see only their region?**
 Yes, with regional roles in the console ([security-hardening.md](security-hardening.md)).
 

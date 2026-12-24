@@ -1,0 +1,2 @@
+# Place ransomware decoy files (rules 100310/100311 isolate the endpoint when one changes)
+agent_decoys: true

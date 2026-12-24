@@ -57,6 +57,8 @@ finish() {
   if [ "$rc" -ne 0 ]; then
     log "failed (rc=$rc): last indexer, master and sms1 log lines"
     for s in indexer master sms1; do echo "--- $s"; $DC logs --no-color --tail 60 "$s" 2>&1 || true; done
+    for a in agent1 agent2; do echo "--- $a ossec.log"; tail -n 80 "$ART/$a-ossec.log" 2>/dev/null || true; done
+    echo "--- sms1 ossec.log errors"; grep -E "ERROR|WARNING" "$ART/sms1-ossec.log" 2>/dev/null | grep -v indexer-connector | tail -40 || true
   fi
   if [ "${KEEP:-0}" != "1" ]; then
     log "tearing down"

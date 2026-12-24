@@ -59,7 +59,10 @@ DEFAULTS = {
     "sync_bwlimit_percent": 75,    # share of the cap content sync may use inside its window
     "eps_min": 2,                  # bounds of the derived per-agent event rate
     "eps_max": 100,
+    "outage_hours": 24,            # each agent buffers this long a WAN outage at the planned event volume
 }
+WAZUH_MAX_QUEUE = 100000           # largest agent buffer Wazuh accepts (events)
+PEAK_FACTOR = 2                    # busy hours produce about twice the daily average
 TOP_KEYS = {"name", "description", "global", "dr", "indexers", "sms", "defaults", "retention", "model",
             "branding", "locations", "locations_csv"}
 LOC_KEYS = {"name", "relay", "lan", "link_kbps", "endpoints", "sms", "standby", "cap_kbps", "telemetry", "window", "eps"}
@@ -156,6 +159,7 @@ class Location:
     window: str = ""
     eps: int = 0
     queue_size: int = 20000
+    outage_hours: float = 0.0      # how long the agent buffer covers a WAN outage
     sync_bwlimit_kbps: int = 0
     utilisation: float = 0.0
     daily_mb: float = 0.0
@@ -303,6 +307,13 @@ def build(data: dict, base: Path | None = None) -> Plan:
               "sms_capacity_endpoints", "sync_bwlimit_percent", "eps_min", "eps_max"):
         d[k] = _int(d[k], f"defaults.{k}", problems, minimum=0 if k == "endpoints_per_location" else 1)
     d["growth_percent"] = _int(d["growth_percent"], "defaults.growth_percent", problems, minimum=0)
+    try:
+        d["outage_hours"] = float(d["outage_hours"])
+        if d["outage_hours"] <= 0:
+            raise ValueError
+    except (TypeError, ValueError):
+        problems.append("defaults.outage_hours must be a positive number of hours")
+        d["outage_hours"] = 24.0
     if d["eps_min"] > d["eps_max"]:
         problems.append("defaults.eps_min must not exceed eps_max")
     model = dict(data.get("model") or {})
@@ -487,7 +498,15 @@ def build(data: dict, base: Path | None = None) -> Plan:
         if not loc.eps:
             loc.eps = _eps(loc.cap_kbps, max(n, 1), d, traffic)
             loc.derived.append("eps")
-        loc.queue_size = 50000 if loc.telemetry == "minimal" or loc.link_kbps <= 128 else 20000
+        # Agent buffer: holds the events produced while the WAN is down, sent at loc.eps when it returns
+        per_hour = traffic.events_per_day[loc.telemetry] / 24 * PEAK_FACTOR
+        base = 50000 if loc.telemetry == "minimal" or loc.link_kbps <= 128 else 20000
+        loc.queue_size = int(min(WAZUH_MAX_QUEUE, max(base, -(-d["outage_hours"] * per_hour // 1000) * 1000)))
+        loc.outage_hours = round(loc.queue_size / per_hour, 1)
+        if loc.outage_hours < d["outage_hours"]:
+            warnings.append(f"location {loc.name}: the agent buffer covers about {loc.outage_hours:g} h of WAN outage at "
+                            f"'{loc.telemetry}' telemetry, less than outage_hours ({d['outage_hours']:g} h); events beyond "
+                            f"that are lost during a longer outage (lower the telemetry level to cover more)")
         loc.sync_bwlimit_kbps = max(8, loc.cap_kbps * int(d["sync_bwlimit_percent"]) // 100)
         loc.daily_mb = round(bandwidth.daily_bytes_per_endpoint(loc.telemetry, d["notify_seconds"], traffic)
                              * loc.endpoints / 1e6, 2)
@@ -707,6 +726,10 @@ def render(p: Plan, src: str, inventory_dir: Path | None = None, policy_dir: Pat
     return written
 
 
+def _cover(hours: float) -> str:
+    return f"{hours / 24:.0f} days" if hours >= 72 else f"{hours:.0f} h"
+
+
 def report_markdown(p: Plan, src: str) -> str:
     sz = sizing(p)
     lines = [
@@ -752,9 +775,13 @@ def report_markdown(p: Plan, src: str) -> str:
         "",
         "## Locations",
         "",
+        f"*Outage cover*: how long each agent's buffer holds the events of a WAN outage (target "
+        f"{p.defaults['outage_hours']:g} h, `outage_hours`), at twice the average event rate; the backlog is sent at the",
+        "planned events/s when the link returns. Measured in the lab: [wan-measurements.md](wan-measurements.md).",
+        "",
         "| Location | SMS | Standby | Endpoints | Cap carries up to | Link | EDR cap | Telemetry | Events/s per endpoint "
-        "| Planned use of cap | Window |",
-        "|---|---|---|---|---|---|---|---|---|---|---|",
+        "| Planned use of cap | Window | Outage cover |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
 
     def mark(loc, key, value):
@@ -763,7 +790,8 @@ def report_markdown(p: Plan, src: str) -> str:
         lines.append(f"| {loc.name} | {mark(loc, 'sms', loc.sms)} | {mark(loc, 'standby', loc.standby or '-')} | "
                      f"{mark(loc, 'endpoints', loc.endpoints)} | {loc.max_endpoints} | "
                      f"{loc.link_kbps} | {mark(loc, 'cap_kbps', loc.cap_kbps)} | {mark(loc, 'telemetry', loc.telemetry)} | "
-                     f"{mark(loc, 'eps', loc.eps)} | {loc.utilisation:.0%} | {mark(loc, 'window', loc.window)} |")
+                     f"{mark(loc, 'eps', loc.eps)} | {loc.utilisation:.0%} | {mark(loc, 'window', loc.window)} | "
+                     f"{_cover(loc.outage_hours)} |")
     if p.warnings:
         lines += ["", "## Warnings", ""] + [f"- {w}" for w in p.warnings]
     return "\n".join(lines) + "\n"

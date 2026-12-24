@@ -131,6 +131,7 @@ cd ansible && ansible-playbook playbooks/site.yml --ask-vault-pass
 | `defaults.growth_percent` | Room for growth: every check is made for this many more endpoints than listed, so endpoints can be added without re-planning | 25 |
 | `defaults.sms_capacity_endpoints` | Endpoints one SMS may carry, **including** a failed neighbour's (per SMS: `capacity_endpoints`) | 1000 |
 | `defaults.eps_min` / `eps_max` | Bounds of the derived per-agent event rate | 2 / 100 |
+| `defaults.outage_hours` | WAN outage each agent's buffer must cover; the planner sizes `agent.queue_size` for it (Wazuh allows up to 100 000 events) and warns where it cannot | 24 |
 | `defaults.sync_bwlimit_percent` | Share of the cap that content sync may use inside its window | 75 |
 | `model` | Traffic and sizing figures the planner uses (see 3.2); set them from your own measurements | built-in estimates |
 | `locations` / `locations_csv` | The locations, listed in the file and/or in a CSV register | none yet (warning) |
@@ -279,6 +280,7 @@ endpoints with that group name.
 | `sca.interval` | Configuration assessment interval | 24h |
 | `rootcheck.frequency_seconds` | Rootkit check interval | 43200 |
 | `container.monitoring` | Collect Falco events (container hosts) | false |
+| `decoys.enabled` | Watch the ransomware decoy files in real time ([section 8](#ransomware-decoys)) | true |
 | `labels` | Extra labels on every alert of the group (e.g. `site`, `owner`) | - |
 
 `edrctl policy render --policy-dir policies --out build/wazuh-groups` shows the effective settings and
@@ -394,8 +396,8 @@ curl --cacert root-ca.pem -H "Authorization: Bearer $TOKEN" -X PUT \
 
 On a 64 kbps location an action can take up to a minute to be confirmed in the console.
 
-**Automatic response.** Alerts in group `edr_auto_isolate` (rules 100101, 100200, 100300, 100301, 100402)
-isolate the endpoint for 24 hours; alerts in `edr_auto_quarantine` (100150, 100203) quarantine the file.
+**Automatic response.** Alerts in group `edr_auto_isolate` (rules 100101, 100200, 100300, 100301, 100310,
+100311, 100402) isolate the endpoint for 24 hours; alerts in `edr_auto_quarantine` (100150, 100203) quarantine the file.
 Release early as above when the endpoint is clean.
 
 **Block an indicator everywhere.** Add it to a CSV in `staging/feeds/` (`Type,Value,Source`, Type one of
@@ -404,7 +406,25 @@ Release early as above when the endpoint is clean.
 `/var/ossec/etc/lists/` on Global and every SMS, then restart the manager. Rules 100200-100203 alert (and
 isolate or quarantine) on matches.
 
-**Typical ransomware case:** alert 100300/100101 → endpoint isolated automatically → confirm in the
+### Ransomware decoys
+
+The installers place three hidden files in each user's Documents folder and in Public Documents on
+Windows (in `/root`, each home folder, `/srv` and `/opt` on Linux): `!0000-edr-decoy.docx`,
+`!0000-edr-decoy.pdf` and `zzzz-edr-decoy.xlsx`. The names sort first and last, where ransomware
+usually starts. Nothing legitimate writes to them. The agent watches them in real time, and a change,
+deletion or rename raises alert 100310/100311 (level 15) and isolates the endpoint. Opening or reading a
+decoy is not reported.
+
+* In the lab, changing a decoy isolated the endpoint in a few seconds over a 32 kbit/s link
+  (`lab/tests/test_12_decoys.py`).
+* Deleting a user profile, wiping a disk or restoring a whole folder from backup also changes them:
+  expect alert 100310 then, check it is the planned work, and release the endpoint.
+* To remove the EDR from an endpoint, stop the agent first, then delete the decoys
+  ([endpoint guide](endpoint-installation-guide.md#remove)).
+* For servers where decoys are not wanted, install with `/NODECOYS` (Windows) or `--no-decoys`
+  (Linux, macOS, FreeBSD), and set `decoys.enabled: false` for their group.
+
+**Typical ransomware case:** alert 100310/100300/100101 → endpoint isolated automatically → confirm in the
 console → hunt for the same hash in the region ([section 9](#9-threat-hunting-and-forensics)) → collect
 triage data → reimage or clean → release.
 
@@ -523,6 +543,7 @@ Global `/var/ossec/logs/ossec.log` and `cluster.log`; relay `journalctl -u hapro
 | 100203 | 13 | IOC: known-malicious file written | quarantine |
 | 100300 | 13 | Ransomware behaviour: 25+ files modified in 60 s | isolate |
 | 100301 | 12 | Ransomware preparation: shadow copies or recovery deleted | isolate |
+| 100310 / 100311 | 15 | Ransomware decoy changed, deleted or renamed | isolate |
 | 100400 | 10 | Brute force: repeated failed logons | - |
 | 100401 | 12 | Lateral movement: remote execution service installed (PsExec and similar) | - |
 | 100402 | 13 | Credential access: LSASS memory read | isolate |
@@ -535,6 +556,12 @@ Global `/var/ossec/logs/ossec.log` and `cluster.log`; relay `journalctl -u hapro
 | 100703 | 12 | Response action failed | - |
 | 100800 / 100801 | 3 / 12 | Hunt completed / detection in a hunt | - |
 | 100900 / 100901 | 3 / 12 | Falco: container event / critical container event | - |
+
+**ATT&CK technique rules** (101000-101117, `configs/wazuh/rules/0910-edr_attack_rules.xml`) cover
+execution, persistence, privilege escalation, defense evasion, credential access, discovery, lateral
+movement, command and control, exfiltration and impact on Windows and Linux. They raise alerts only.
+Which technique each catches, tested on every change: [attack-coverage.md](attack-coverage.md); how
+they are tested and how to add one: [detections.md](detections.md).
 
 Wazuh's own rules (thousands, including Sysmon, Windows Security and Linux detections) also apply; the
 rules above refine them where both match.

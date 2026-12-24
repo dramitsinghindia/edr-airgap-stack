@@ -2,7 +2,7 @@
 import json
 import time
 
-from lab import STATE, Api, sh, wait, wait_alert
+from lab import STATE, Api, alerts, sh, wait
 
 DECOY = "/root/!0000-edr-decoy.docx"
 
@@ -32,7 +32,14 @@ def test_changed_decoy_isolates_endpoint():
     time.sleep(30)                                   # let the FIM baseline settle after any restart
     started = time.time()
     sh("agent1", f"printf 'encrypted' >> '{DECOY}'")
-    alert = wait_alert("sms1", "edr-decoy.docx", rule_id="100310", timeout=300)
+    # the endpoint reports to whichever SMS its relay sends it to (after test_09 it may still be SMS 2)
+    def decoy_alert():
+        for svc in ("sms1", "sms2"):
+            for a in alerts(svc, "edr-decoy.docx"):
+                if a["rule"]["id"] == "100310" and a["agent"]["name"] == "agent1":
+                    return a
+        return None
+    alert = wait(decoy_alert, 300, 5, what="alert 100310 for the changed decoy")
     alerted = time.time() - started
     try:
         wait(lambda: not _peer_reachable(), 300, 3, what="automatic isolation")

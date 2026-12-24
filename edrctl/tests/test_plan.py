@@ -349,3 +349,19 @@ def test_example_branding_files_exist():
     for k in ("logo", "mark", "report_logo"):
         if p.branding[k]:
             assert Path(p.branding[k]).is_file()
+
+
+def test_agent_buffer_covers_the_planned_outage():
+    p = plan.build(make())
+    for loc in p.locations:
+        assert loc.outage_hours >= 24 and loc.queue_size <= plan.WAZUH_MAX_QUEUE
+    # full telemetry produces more events: the buffer grows to keep the cover
+    full = plan.build(make(defaults={"telemetry": "full"}, locations=[
+        {"name": "x", "relay": "10.101.9.5", "lan": "10.101.9.0/24", "link_kbps": 100000, "endpoints": 5}]))
+    assert full.locations[0].queue_size > 50000 and full.locations[0].outage_hours >= 24
+    # a target beyond what Wazuh can buffer is planned at the maximum, with a warning
+    long = plan.build(make(defaults={"telemetry": "full", "outage_hours": 200}, locations=[
+        {"name": "x", "relay": "10.101.9.5", "lan": "10.101.9.0/24", "link_kbps": 100000, "endpoints": 5}]))
+    assert long.locations[0].queue_size == plan.WAZUH_MAX_QUEUE
+    assert any("covers about" in w for w in long.warnings)
+    assert "outage_hours must be a positive" in problems(make(defaults={"outage_hours": 0}))

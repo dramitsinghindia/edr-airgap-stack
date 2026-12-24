@@ -11,9 +11,9 @@ on:
         type: boolean
         default: true
       suite:
-        description: "Which lab suites to run: all, detections (minutes) or wan (about an hour)"
+        description: "Which lab suites to run: all, detections (minutes), e2e (30 min) or wan (about an hour)"
         type: choice
-        options: [all, detections, wan]
+        options: [all, detections, e2e, wan]
         default: all
 
 permissions:
@@ -196,7 +196,7 @@ jobs:
           retention-days: 14
 
   e2e:
-    if: ${{ (inputs.suite || 'all') == 'all' }}
+    if: ${{ contains(fromJSON('["all", "e2e"]'), inputs.suite || 'all') }}
     needs: [unit]
     runs-on: ubuntu-latest
     timeout-minutes: 90
