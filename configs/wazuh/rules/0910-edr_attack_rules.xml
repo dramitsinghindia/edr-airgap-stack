@@ -1,0 +1,386 @@
+<!--
+  EDR ATT&CK detections (IDs 101000-101999), added where Wazuh's own ruleset gave no alert or no
+  technique mapping. Every rule is exercised by a case in detections/cases/ (lab/tests/test_11,
+  CI job "detections"); docs/attack-coverage.md lists which rule catches which technique.
+
+  Windows rules hang below Wazuh's own rule families (if_group), so they are evaluated after the
+  built-in rule that matched and take precedence over it (see 0900-edr_rules.xml).
+  "User-writable" below means the folders an unprivileged user or a dropper can write to.
+-->
+<var name="EDR_USER_WRITABLE">(?i)\\(users\\public|appdata\\(local|roaming)|temp|downloads|programdata|perflogs|windows\\temp)\\</var>
+
+<group name="edr,edr_attack,windows,">
+
+  <!-- ===================== Execution ===================== -->
+  <rule id="101000" level="10">
+    <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\(powershell|pwsh)\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)\s-(e|ec|en|enc|enco|encod|encode|encoded|encodedcommand)\s+[A-Za-z0-9+/=]{20,}</field>
+    <description>PowerShell started with an encoded command: $(win.eventdata.commandLine)</description>
+    <mitre><id>T1059.001</id><id>T1027</id></mitre>
+  </rule>
+  <rule id="101001" level="12">
+    <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)\b(iex|invoke-expression)\b.{0,80}(downloadstring|downloaddata|net\.webclient|invoke-webrequest|iwr\s|irm\s|invoke-restmethod)|(downloadstring|net\.webclient|invoke-webrequest|invoke-restmethod).{0,200}(iex|invoke-expression|\|\s*iex)</field>
+    <description>PowerShell download-and-run cradle: $(win.eventdata.commandLine)</description>
+    <mitre><id>T1059.001</id><id>T1105</id></mitre>
+  </rule>
+  <rule id="101002" level="12">
+    <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
+    <field name="win.eventdata.parentImage" type="pcre2">(?i)\\(winword|excel|powerpnt|outlook|msaccess|mspub|onenote|visio)\.exe$</field>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\(cmd|powershell|pwsh|wscript|cscript|mshta|rundll32|regsvr32|certutil|bitsadmin|msbuild|installutil|schtasks|wmic)\.exe$</field>
+    <description>Office application started $(win.eventdata.image) (malicious document)</description>
+    <mitre><id>T1204.002</id><id>T1566.001</id></mitre>
+  </rule>
+  <rule id="101003" level="10">
+    <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\(wscript|cscript)\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)\\(users\\public|appdata|temp|downloads)\\[^"]*\.(vbs|vbe|js|jse|wsf|wsh)\b</field>
+    <description>Script host runs a script from a user folder: $(win.eventdata.commandLine)</description>
+    <mitre><id>T1059.005</id><id>T1204.002</id></mitre>
+  </rule>
+  <rule id="101004" level="10">
+    <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)\bprocess\s+call\s+create\b</field>
+    <description>WMI process creation: $(win.eventdata.commandLine)</description>
+    <mitre><id>T1047</id></mitre>
+  </rule>
+
+  <!-- ===================== Signed-binary proxy execution ===================== -->
+  <rule id="101010" level="12">
+    <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\mshta\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)(https?://|javascript:|vbscript:|\\\\[a-z0-9.-]+\\)</field>
+    <description>mshta runs remote or inline script: $(win.eventdata.commandLine)</description>
+    <mitre><id>T1218.005</id></mitre>
+  </rule>
+  <rule id="101011" level="12">
+    <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\regsvr32\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)/i:\s*(https?:|\\\\)|scrobj\.dll</field>
+    <description>regsvr32 loads a remote scriptlet: $(win.eventdata.commandLine)</description>
+    <mitre><id>T1218.010</id></mitre>
+  </rule>
+  <rule id="101012" level="12">
+    <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\rundll32\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)javascript:|mshtml.{0,10}runhtmlapplication|https?://|\\\\[a-z0-9.-]+\\[^,]+,</field>
+    <description>rundll32 runs script or a remote DLL: $(win.eventdata.commandLine)</description>
+    <mitre><id>T1218.011</id></mitre>
+  </rule>
+  <rule id="101013" level="12">
+    <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\certutil\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)[-/](urlcache|verifyctl)\b.*https?://</field>
+    <description>certutil downloads a file: $(win.eventdata.commandLine)</description>
+    <mitre><id>T1105</id><id>T1218</id></mitre>
+  </rule>
+  <rule id="101014" level="10">
+    <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\bitsadmin\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)/(transfer|addfile|setnotifycmdline|download)\b</field>
+    <description>bitsadmin transfers a file or sets a command: $(win.eventdata.commandLine)</description>
+    <mitre><id>T1197</id><id>T1105</id></mitre>
+  </rule>
+
+  <!-- ===================== Persistence ===================== -->
+  <rule id="101020" level="10">
+    <if_group>sysmon_event_13</if_group>
+    <field name="win.eventdata.targetObject" type="pcre2">(?i)\\CurrentVersion\\(Run|RunOnce|RunServices|RunServicesOnce|Policies\\Explorer\\Run)\\</field>
+    <field name="win.eventdata.details" type="pcre2">$EDR_USER_WRITABLE</field>
+    <description>Run key points to a user-writable folder: $(win.eventdata.targetObject) = $(win.eventdata.details)</description>
+    <mitre><id>T1547.001</id></mitre>
+  </rule>
+  <rule id="101021" level="10">
+    <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\schtasks\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)/create\b.*(/tr\s+.?[^ ]*\\(users\\public|appdata|temp|programdata|downloads)\\|/ru\s+.?system\b.*(powershell|cmd|mshta|rundll32|\\users\\))</field>
+    <description>Scheduled task created to run a program from a user folder: $(win.eventdata.commandLine)</description>
+    <mitre><id>T1053.005</id></mitre>
+  </rule>
+  <rule id="101022" level="12">
+    <if_sid>61138</if_sid>
+    <field name="win.eventdata.imagePath" type="pcre2">$EDR_USER_WRITABLE</field>
+    <description>Service $(win.eventdata.serviceName) installed with its program in a user-writable folder</description>
+    <mitre><id>T1543.003</id></mitre>
+  </rule>
+
+  <!-- ===================== Defense evasion ===================== -->
+  <rule id="101030" level="12">
+    <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)(set|add)-mppreference\b.*(-disable\w*\s+(\$true|1)|-exclusion(path|process|extension))</field>
+    <description>Defender protection turned off or excluded from PowerShell: $(win.eventdata.commandLine)</description>
+    <mitre><id>T1562.001</id></mitre>
+  </rule>
+  <rule id="101031" level="12">
+    <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)\bwevtutil(\.exe)?\s+(cl|clear-log)\b|clear-eventlog\b|remove-eventlog\b</field>
+    <description>Event log cleared: $(win.eventdata.commandLine)</description>
+    <mitre><id>T1070.001</id></mitre>
+  </rule>
+  <rule id="101032" level="12">
+    <if_sid>60117</if_sid>
+    <description>Windows Security event log cleared by $(win.eventdata.subjectUserName)</description>
+    <mitre><id>T1070.001</id></mitre>
+  </rule>
+  <rule id="101033" level="12">
+    <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)netsh(\.exe)?\s+(advfirewall\s+set\s+\w+\s+state\s+off|firewall\s+set\s+opmode\s+(mode=)?disable)|set-netfirewallprofile\b.*-enabled\s+(false|0)</field>
+    <description>Windows firewall turned off: $(win.eventdata.commandLine)</description>
+    <mitre><id>T1562.004</id></mitre>
+  </rule>
+  <rule id="101034" level="13">
+    <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)fltmc(\.exe)?\s+(unload|detach)\s+sysmon|sysmon(64)?(\.exe)?\s+-u\b</field>
+    <description>Sysmon unloaded or removed: $(win.eventdata.commandLine)</description>
+    <mitre><id>T1562.001</id></mitre>
+    <group>edr_tamper,</group>
+  </rule>
+  <rule id="101035" level="12">
+    <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)auditpol(\.exe)?\s+(/clear|/remove|/set\b.*/(success|failure):disable)</field>
+    <description>Audit policy cleared or disabled: $(win.eventdata.commandLine)</description>
+    <mitre><id>T1562.002</id></mitre>
+  </rule>
+  <rule id="101036" level="12">
+    <if_sid>61618</if_sid>
+    <description>System process name running from the wrong folder: $(win.eventdata.image)</description>
+    <mitre><id>T1036.005</id></mitre>
+  </rule>
+  <rule id="101037" level="12">
+    <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\(users\\public|appdata|temp|downloads|programdata|perflogs)\\(.*\\)?(svchost|lsass|csrss|services|smss|winlogon|wininit|spoolsv|taskhostw|explorer)\.exe$</field>
+    <description>System process name running from a user-writable folder: $(win.eventdata.image)</description>
+    <mitre><id>T1036.005</id></mitre>
+  </rule>
+  <rule id="101038" level="12">
+    <if_group>sysmon</if_group>
+    <field name="win.system.eventID">^8$</field>
+    <field name="win.eventdata.sourceImage" type="pcre2">$EDR_USER_WRITABLE</field>
+    <description>$(win.eventdata.sourceImage) injected a thread into $(win.eventdata.targetImage)</description>
+    <mitre><id>T1055</id></mitre>
+  </rule>
+
+  <!-- ===================== Credential access ===================== -->
+  <rule id="101040" level="13">
+    <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)comsvcs(\.dll)?.{0,4}[, ]\s*(minidump|#\s*24)\b</field>
+    <description>LSASS memory dumped with comsvcs.dll: $(win.eventdata.commandLine)</description>
+    <mitre><id>T1003.001</id></mitre>
+    <group>edr_credential,</group>
+  </rule>
+  <rule id="101041" level="13">
+    <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)\s-m[ap]\s+.*lsass|lsass(\.exe)?\s+\S+\.dmp</field>
+    <description>LSASS memory dump written: $(win.eventdata.commandLine)</description>
+    <mitre><id>T1003.001</id></mitre>
+    <group>edr_credential,</group>
+  </rule>
+  <rule id="101042" level="13">
+    <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)reg(\.exe)?\s+(save|export)\s+(hklm|hkey_local_machine)\\(sam|security|system)\b</field>
+    <description>Registry hive with password hashes saved: $(win.eventdata.commandLine)</description>
+    <mitre><id>T1003.002</id></mitre>
+    <group>edr_credential,</group>
+  </rule>
+  <rule id="101043" level="13">
+    <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)ntdsutil(\.exe)?.*(ifm|"?ac(tivate)?\s+i(nstance)?\s+ntds)|\\ntds\.dit</field>
+    <description>Active Directory database copied: $(win.eventdata.commandLine)</description>
+    <mitre><id>T1003.003</id></mitre>
+    <group>edr_credential,</group>
+  </rule>
+
+  <!-- ===================== Discovery ===================== -->
+  <rule id="101050" level="8">
+    <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)net1?(\.exe)?\s+group\s+"?(domain admins|enterprise admins|schema admins)"?|get-adgroupmember\b.*admins</field>
+    <description>Domain administrator groups listed: $(win.eventdata.commandLine)</description>
+    <mitre><id>T1069.002</id></mitre>
+  </rule>
+  <rule id="101051" level="8">
+    <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)nltest(\.exe)?\s+/(dclist|domain_trusts|dsgetdc)|net1?(\.exe)?\s+view\s+/domain</field>
+    <description>Domain controllers or trusts listed: $(win.eventdata.commandLine)</description>
+    <mitre><id>T1018</id><id>T1482</id></mitre>
+  </rule>
+
+  <!-- ===================== Lateral movement ===================== -->
+  <rule id="101060" level="10">
+    <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
+    <field name="win.eventdata.parentImage" type="pcre2">(?i)\\wsmprovhost\.exe$</field>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\(cmd|powershell|pwsh|rundll32|regsvr32|mshta)\.exe$</field>
+    <description>Command run through WinRM / PowerShell remoting: $(win.eventdata.commandLine)</description>
+    <mitre><id>T1021.006</id></mitre>
+    <group>edr_lateral,</group>
+  </rule>
+
+  <!-- ===================== Command and control, exfiltration ===================== -->
+  <rule id="101070" level="12">
+    <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\(plink|ssh|putty|klink)\.exe$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)\s-[RD]\s+\S+|\s-R\d</field>
+    <description>SSH tunnel opened from an endpoint: $(win.eventdata.commandLine)</description>
+    <mitre><id>T1572</id></mitre>
+  </rule>
+  <rule id="101071" level="12">
+    <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
+    <field name="win.eventdata.originalFileName" type="pcre2">(?i)^rclone(\.exe)?$</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)\s(copy|sync|move|copyto)\s</field>
+    <description>rclone copies files off the endpoint: $(win.eventdata.commandLine)</description>
+    <mitre><id>T1567.002</id><id>T1048</id></mitre>
+  </rule>
+
+  <!-- ===================== Impact ===================== -->
+  <rule id="101080" level="12">
+    <if_group>sysmon_event1|sysmon_eid1_detections</if_group>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)(net1?|sc)(\.exe)?\s+(stop|config\s+\S+\s+start=\s*disabled)\s.*(backup|veeam|vss|sql|exchange|sophos|defend|mcafee|symantec|wazuh|sysmon|velociraptor)|taskkill(\.exe)?\s.*/im\s+\S*(sql|veeam|backup)</field>
+    <description>Backup, database or security service stopped: $(win.eventdata.commandLine)</description>
+    <mitre><id>T1489</id></mitre>
+    <group>edr_ransomware,</group>
+  </rule>
+  <!-- ===================== Corrected mappings of Wazuh rules ===================== -->
+  <rule id="101090" level="8">
+    <if_sid>60109</if_sid>
+    <field name="win.system.eventID">^4720$</field>
+    <description>Local account $(win.eventdata.targetUserName) created by $(win.eventdata.subjectUserName)</description>
+    <mitre><id>T1136.001</id></mitre>
+  </rule>
+  <rule id="101091" level="12">
+    <if_sid>60154</if_sid>
+    <description>Account added to the $(win.eventdata.targetUserName) group by $(win.eventdata.subjectUserName)</description>
+    <mitre><id>T1098</id><id>T1078.003</id></mitre>
+  </rule>
+</group>
+
+<!-- Linux: records from configs/auditd/edr.rules (the audit key names the watch). Wazuh's audit decoder
+     keeps only the first plain arguments, and auditd hex-encodes any argument with a space or quote,
+     so these rules match the raw record: a plain argument as a\d="value", text inside a hex-encoded
+     argument as its upper-case hex (any text appears in the hex at an even offset). -->
+<group name="edr,edr_attack,linux,audit,">
+  <rule id="101100" level="13">
+    <if_sid>80700</if_sid>
+    <field name="audit.key">^edr_exec$</field>
+    <regex type="pcre2">(?i)type=EXECVE.*(/dev/(tcp|udp)/|2F6465762F(746370|756470)2F)</regex>
+    <description>Reverse shell: $(audit.exe) redirects a shell to a network socket</description>
+    <mitre><id>T1059.004</id></mitre>
+  </rule>
+  <rule id="101101" level="13">
+    <if_sid>80700</if_sid>
+    <field name="audit.key">^edr_exec$</field>
+    <regex type="pcre2">\ba0="(nc|ncat|netcat|nc\.traditional|nc\.openbsd)"(?:\s+a\d+="[^"]*")*?\s+a\d+="-[ec]"|\ba0="socat"(?:\s+a\d+="[^"]*")*?\s+a\d+="[^"]*exec:</regex>
+    <description>netcat or socat runs a program for a network peer</description>
+    <mitre><id>T1059.004</id></mitre>
+  </rule>
+  <rule id="101102" level="10">
+    <if_sid>80700</if_sid>
+    <field name="audit.key">^edr_exec$</field>
+    <field name="audit.exe" type="pcre2">^/(tmp|var/tmp|dev/shm|run/user/\d+)/</field>
+    <description>Program started from a temporary folder: $(audit.exe)</description>
+    <mitre><id>T1204.002</id><id>T1036</id></mitre>
+  </rule>
+  <rule id="101103" level="12">
+    <if_sid>80700</if_sid>
+    <field name="audit.key">^edr_exec$</field>
+    <regex type="pcre2">(?i)type=EXECVE.*(6375726C|77676574)20.*(63686D6F64202B78|7C20?(7368|62617368)\b)</regex>
+    <description>File downloaded and run in one command line (curl/wget then chmod +x or | sh)</description>
+    <mitre><id>T1105</id><id>T1059.004</id></mitre>
+  </rule>
+  <rule id="101104" level="12">
+    <if_sid>80700</if_sid>
+    <field name="audit.key">^edr_exec$</field>
+    <regex type="pcre2">\ba0="chmod"(?:\s+a\d+="[^"]*")*?\s+a\d+="([ugoa]*\+[rwxt]*s[rwxt]*|0?[4-7][0-7]{3})"</regex>
+    <description>setuid or setgid bit set with chmod</description>
+    <mitre><id>T1548.001</id></mitre>
+  </rule>
+  <rule id="101105" level="12">
+    <if_sid>80700</if_sid>
+    <field name="audit.key">^edr_exec$</field>
+    <regex type="pcre2">\ba0="(?!passwd"|chage"|vipw"|pwck"|grpck")[^"]+"(?:\s+a\d+="[^"]*")*?\s+a\d+="/etc/g?shadow-?"</regex>
+    <description>Password hash file opened by a command: $(audit.exe)</description>
+    <mitre><id>T1003.008</id></mitre>
+  </rule>
+  <rule id="101106" level="12">
+    <if_sid>80700</if_sid>
+    <field name="audit.key">^edr_exec$</field>
+    <regex type="pcre2">\ba0="(systemctl|service|pkill|killall)"(?:\s+a\d+="[^"]*")*?\s+a\d+="(stop|disable|mask|kill|-9|-KILL)"?(?:\s+a\d+="[^"]*")*?\s+a\d+="[^"]*(wazuh|velociraptor|kavach|responder|clamav|clamd|auditd|falco)|\ba0="(systemctl|service)"(?:\s+a\d+="[^"]*")*?\s+a\d+="[^"]*(wazuh|velociraptor|kavach|responder|clamd|auditd|falco)[^"]*"(?:\s+a\d+="[^"]*")*?\s+a\d+="(stop|disable|mask)"|\ba0="auditctl"(?:\s+a\d+="[^"]*")*?\s+a\d+="-(D|e)"(?:\s+a\d+="[^"]*")*?\s+a\d+=?"?0?"?</regex>
+    <description>EDR, audit or anti-malware service stopped or disabled</description>
+    <mitre><id>T1562.001</id></mitre>
+    <group>edr_tamper,</group>
+  </rule>
+  <rule id="101107" level="10">
+    <if_sid>80700</if_sid>
+    <field name="audit.key">^edr_exec$</field>
+    <regex type="pcre2">\ba0="(truncate|shred|rm|unlink|wipe|srm)"(?:\s+a\d+="[^"]*")*?\s+a\d+="/var/log/(auth|secure|syslog|messages|audit|wtmp|btmp|lastlog|kern)</regex>
+    <description>System log emptied or deleted with $(audit.exe)</description>
+    <mitre><id>T1070.002</id></mitre>
+  </rule>
+  <rule id="101108" level="10">
+    <if_sid>80700</if_sid>
+    <field name="audit.key">^edr_exec$</field>
+    <regex type="pcre2">\ba0="(rm|shred|truncate|ln|unlink)"(?:\s+a\d+="[^"]*")*?\s+a\d+="[^"]*/\.(bash|zsh|sh|ash|python|mysql|psql)_history"</regex>
+    <description>Shell history removed with $(audit.exe)</description>
+    <mitre><id>T1070.003</id></mitre>
+  </rule>
+
+  <!-- file watches -->
+  <rule id="101110" level="12">
+    <if_sid>80700</if_sid>
+    <field name="audit.key">^edr_persist$</field>
+    <field name="audit.file.name" type="pcre2">/\.ssh/authorized_keys2?$</field>
+    <description>SSH authorized_keys changed by $(audit.exe): $(audit.file.name)</description>
+    <mitre><id>T1098.004</id></mitre>
+  </rule>
+  <rule id="101111" level="10">
+    <if_sid>80700</if_sid>
+    <field name="audit.key">^edr_persist$</field>
+    <field name="audit.file.name" type="pcre2">^/(etc/cron|etc/crontab|var/spool/cron)</field>
+    <field name="audit.exe" type="pcre2" negate="yes">/(dpkg|rpm|crontab|unattended-upgrade|packagekitd)$</field>
+    <description>Cron job file written by $(audit.exe): $(audit.file.name)</description>
+    <mitre><id>T1053.003</id></mitre>
+  </rule>
+  <rule id="101112" level="10">
+    <if_sid>80700</if_sid>
+    <field name="audit.key">^edr_persist$</field>
+    <field name="audit.file.name" type="pcre2">^/(etc|usr/lib|lib)/systemd/system/</field>
+    <field name="audit.exe" type="pcre2" negate="yes">/(dpkg|rpm|systemctl|systemd|unattended-upgrade|packagekitd|snapd)$</field>
+    <description>systemd unit written by $(audit.exe): $(audit.file.name)</description>
+    <mitre><id>T1543.002</id></mitre>
+  </rule>
+  <rule id="101113" level="12">
+    <if_sid>80700</if_sid>
+    <field name="audit.key">^edr_identity$</field>
+    <field name="audit.exe" type="pcre2" negate="yes">/(useradd|usermod|userdel|groupadd|groupmod|groupdel|gpasswd|passwd|chpasswd|chage|chfn|chsh|vipw|newusers|systemd-sysusers|dpkg|rpm|adduser|deluser|sssd|accounts-daemon|wazuh-modulesd)$</field>
+    <description>Account file $(audit.file.name) changed by $(audit.exe), not an account tool</description>
+    <mitre><id>T1136.001</id><id>T1098</id></mitre>
+  </rule>
+  <rule id="101114" level="12">
+    <if_sid>80700</if_sid>
+    <field name="audit.key">^edr_priv$</field>
+    <field name="audit.exe" type="pcre2" negate="yes">/(visudo|dpkg|rpm|unattended-upgrade)$</field>
+    <description>sudo rules changed by $(audit.exe): $(audit.file.name)</description>
+    <mitre><id>T1548.003</id></mitre>
+  </rule>
+  <rule id="101115" level="12">
+    <if_sid>80700</if_sid>
+    <field name="audit.key">^edr_modules$</field>
+    <field name="audit.command" type="pcre2">^insmod$</field>
+    <description>Kernel module loaded by hand with insmod</description>
+    <mitre><id>T1547.006</id></mitre>
+  </rule>
+  <rule id="101116" level="10">
+    <if_sid>80700</if_sid>
+    <field name="audit.key">^edr_ptrace$</field>
+    <field name="audit.exe" type="pcre2" negate="yes">/(gdb|strace|ltrace|lldb|perf|crash|systemd-coredump|wazuh-modulesd|velociraptor)$</field>
+    <description>$(audit.exe) attached to another process with ptrace</description>
+    <mitre><id>T1055.008</id></mitre>
+  </rule>
+  <rule id="101117" level="12">
+    <if_sid>80700</if_sid>
+    <field name="audit.key">^edr_tamper$</field>
+    <field name="audit.exe" type="pcre2" negate="yes">^/var/ossec/|/(dpkg|rpm|unattended-upgrade|velociraptor|freshclam|clamd)$</field>
+    <description>EDR configuration or program changed by $(audit.exe): $(audit.file.name)</description>
+    <mitre><id>T1562.001</id></mitre>
+    <group>edr_tamper,</group>
+  </rule>
+</group>

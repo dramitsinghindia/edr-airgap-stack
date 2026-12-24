@@ -71,6 +71,7 @@ services:
       - ./.state/pki/master.pem:/wazuh-config-mount/etc/sslmanager.cert:ro
       - ./.state/pki/master-key.pem:/wazuh-config-mount/etc/sslmanager.key:ro
       - ../configs/wazuh/rules/0900-edr_rules.xml:/wazuh-config-mount/etc/rules/0900-edr_rules.xml:ro
+      - ../configs/wazuh/rules/0910-edr_attack_rules.xml:/wazuh-config-mount/etc/rules/0910-edr_attack_rules.xml:ro
       - ./.state/ioc/edr-ioc-sha256:/wazuh-config-mount/etc/lists/edr-ioc-sha256:ro
       - ./.state/ioc/edr-ioc-md5:/wazuh-config-mount/etc/lists/edr-ioc-md5:ro
       - ./.state/ioc/edr-ioc-ip:/wazuh-config-mount/etc/lists/edr-ioc-ip:ro
@@ -95,6 +96,7 @@ services:
       - ./.state/pki/sms1-enroll.pem:/wazuh-config-mount/etc/sslmanager.cert:ro
       - ./.state/pki/sms1-enroll-key.pem:/wazuh-config-mount/etc/sslmanager.key:ro
       - ../configs/wazuh/rules/0900-edr_rules.xml:/wazuh-config-mount/etc/rules/0900-edr_rules.xml:ro
+      - ../configs/wazuh/rules/0910-edr_attack_rules.xml:/wazuh-config-mount/etc/rules/0910-edr_attack_rules.xml:ro
       - ./.state/ioc/edr-ioc-sha256:/wazuh-config-mount/etc/lists/edr-ioc-sha256:ro
       - ./.state/ioc/edr-ioc-md5:/wazuh-config-mount/etc/lists/edr-ioc-md5:ro
       - ./.state/ioc/edr-ioc-ip:/wazuh-config-mount/etc/lists/edr-ioc-ip:ro
@@ -120,6 +122,7 @@ services:
       - ./.state/pki/sms2-enroll.pem:/wazuh-config-mount/etc/sslmanager.cert:ro
       - ./.state/pki/sms2-enroll-key.pem:/wazuh-config-mount/etc/sslmanager.key:ro
       - ../configs/wazuh/rules/0900-edr_rules.xml:/wazuh-config-mount/etc/rules/0900-edr_rules.xml:ro
+      - ../configs/wazuh/rules/0910-edr_attack_rules.xml:/wazuh-config-mount/etc/rules/0910-edr_attack_rules.xml:ro
       - ./.state/ioc/edr-ioc-sha256:/wazuh-config-mount/etc/lists/edr-ioc-sha256:ro
       - ./.state/ioc/edr-ioc-md5:/wazuh-config-mount/etc/lists/edr-ioc-md5:ro
       - ./.state/ioc/edr-ioc-ip:/wazuh-config-mount/etc/lists/edr-ioc-ip:ro

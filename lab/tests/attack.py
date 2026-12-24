@@ -65,10 +65,12 @@ def load_cases(directory: Path = CASES) -> list[dict]:
 AUDIT_FAILURE_IDS = {4625, 4771, 4776}
 
 
-def _win_event(marker: str, source: str, event_id: int, data: dict, level: int | None = None) -> dict:
-    provider, channel = CHANNELS[source]
+def _win_event(marker: str, source: str, event_id: int, data: dict, level: int | None = None,
+               provider: str | None = None) -> dict:
+    default_provider, channel = CHANNELS[source]
+    provider = provider or default_provider
     keywords = "0x8000000000000000"
-    if source == "security":
+    if source == "security" and provider == default_provider:
         level = 0 if level is None else level
         keywords = "0x8010000000000000" if event_id in AUDIT_FAILURE_IDS else "0x8020000000000000"
     level = 4 if level is None else level
@@ -121,7 +123,7 @@ def messages(case: dict, n: int) -> tuple[str, list[str]]:
         w = case["windows"]
         marker = f"atk{n:03d}-{case['id']}"[:63]
         source = next(k for k in CHANNELS if k in w)
-        evt = _win_event(marker, source, int(w[source]), w.get("data", {}), w.get("level"))
+        evt = _win_event(marker, source, int(w[source]), w.get("data", {}), w.get("level"), w.get("provider"))
         msg = "f:[999] (win-lab) any->EventChannel:" + json.dumps(evt, separators=(",", ":"))
         return marker, [msg] * int(w.get("repeat", 1))
     lx = case["linux"]
