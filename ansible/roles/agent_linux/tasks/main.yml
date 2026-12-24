@@ -16,6 +16,7 @@
 - name: Run the installer against the location relay
   ansible.builtin.command: >-
     /root/install-edr-agent.sh --relay {{ agent_relay }}{{ (' --group ' + agent_group) if agent_group | default('') else '' }}
+    {{ '' if agent_decoys | default(true) else '--no-decoys' }}
     --password-file /root/.edr-authd.pass --name {{ inventory_hostname }}
     {{ '--standby-relay ' + agent_standby_relay if agent_standby_relay | default('') else '' }}
     {{ '--containers' if agent_container_host | default(false) else '' }}

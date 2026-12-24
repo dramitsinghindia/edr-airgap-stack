@@ -3,6 +3,7 @@ import shutil
 import subprocess
 import textwrap
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 import pytest
 
@@ -150,3 +151,33 @@ def test_state_sync_is_rate_limited_by_level(pdir, tmp_path):
     assert "<max_eps>5</max_eps>" in policy.render_agent_conf("x", std)
     std["settings"]["sync.max_eps"] = 3
     assert "<max_eps>3</max_eps>" in policy.render_agent_conf("x", std)
+
+
+def test_ransomware_decoys_watched_per_os(pdir, tmp_path):
+    eff = policy.render(pdir, tmp_path / "out")
+    root = ET.fromstring("<root>" + (tmp_path / "out/loc01-lowbw/agent.conf").read_text() + "</root>")
+    by_os = {}
+    for block in root.findall("agent_config"):
+        dirs = [d for d in block.findall("syscheck/directories") if d.get("restrict") == "edr-decoy"]
+        if dirs:
+            by_os[block.get("os")] = dirs
+    assert set(by_os) == {"Windows", "Linux", "FreeBSD", "Darwin"}
+    for os_name, dirs in by_os.items():
+        assert all(d.get("recursion_level") == "0" for d in dirs)        # never a whole tree
+        assert all((d.get("realtime") == "yes") == (os_name in ("Windows", "Linux")) for d in dirs)
+    assert {d.text for d in by_os["Windows"]} == {r"C:\Users\Public\Documents", r"C:\Users\*\Documents"}
+    off = dict(eff["loc01-lowbw"], settings=dict(eff["loc01-lowbw"]["settings"], **{"decoys.enabled": False}))
+    assert "edr-decoy" not in policy.render_agent_conf("x", off)
+
+
+def test_decoy_names_match_installers_and_rules():
+    import re
+    repo = Path(__file__).resolve().parents[2]
+    rules = (repo / "configs/wazuh/rules/0900-edr_rules.xml").read_text()
+    pattern = re.search(r'id="100310".*?<field name="syscheck.path" type="pcre2">\(\?i\)(.*?)</field>', rules, re.S).group(1)
+    for name in policy.DECOY_NAMES:
+        assert "edr-decoy" in name and re.search(pattern, "C:\\Users\\Public\\Documents\\" + name, re.I), name
+        for installer in ("agents/linux/install-edr-agent.sh", "agents/macos/install-edr-agent.sh",
+                          "agents/freebsd/install-edr-agent.sh", "agents/windows/Install-EDRAgent.ps1",
+                          "lab/images/agent/entrypoint.sh"):
+            assert f"'{name}'" in (repo / installer).read_text(), (installer, name)

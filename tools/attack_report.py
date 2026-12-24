@@ -24,6 +24,28 @@ MARK = {"detected": "Detected", "alerted": "Alerted, not mapped", "missed": "**M
         "quiet": "No alert", "false-positive": "**False positive**"}
 
 
+def _templates() -> dict[str, str]:
+    import re
+    out = {}
+    for f in (ROOT / "configs" / "wazuh" / "rules").glob("*.xml"):
+        for rid, desc in re.findall(r'<rule id="(\d+)".*?<description>(.*?)</description>', f.read_text(), re.S):
+            out[rid] = re.sub(r"\s*\$\([^)]*\)", " ...", desc).replace(": ...", "").replace(" ... ", " ")
+    return out
+
+
+TEMPLATES = _templates()
+
+
+def _desc(rule: dict | None) -> str:
+    """'id (level): description' - our rules as written (field values left out), Wazuh's as they fire."""
+    if not rule:
+        return "-"
+    import html
+    d = TEMPLATES.get(rule["id"]) or html.unescape(rule["description"])
+    d = d if len(d) <= 90 else d[:87] + "..."
+    return f"{rule['id']} ({rule['level']}): {d}".replace("|", "\\|")
+
+
 def markdown(all_results: list[dict]) -> str:
     results = [r for r in all_results if not r.get("benign")]
     benign = [r for r in all_results if r.get("benign")]
@@ -60,10 +82,7 @@ def markdown(all_results: list[dict]) -> str:
             lines.append(f"| {t} | {len(rs)} | {sum(r['status'] == 'detected' for r in rs)} |")
     lines += ["", "## Cases", "", "| Technique | Platform | Case | Result | Rule (level) |", "|---|---|---|---|---|"]
     for r in sorted(results, key=lambda r: (TACTICS.index(r["tactic"]) if r["tactic"] in TACTICS else 99, r["technique"])):
-        rule = r.get("rule") or {}
-        rd = f"{rule['id']} ({rule['level']}): {rule['description']}" if rule else "-"
-        rd = rd.replace("|", "\\|")
-        lines.append(f"| {r['technique']} | {r['platform']} | {r['title']} | {MARK[r['status']]} | {rd} |")
+        lines.append(f"| {r['technique']} | {r['platform']} | {r['title']} | {MARK[r['status']]} | {_desc(r.get('rule'))} |")
     if benign:
         fp = [r for r in benign if r["status"] == "false-positive"]
         lines += ["", "## Everyday activity (false-positive guard)", "",
@@ -71,9 +90,7 @@ def markdown(all_results: list[dict]) -> str:
                   " (`detections/cases/benign.yml`).", "",
                   "| Platform | Activity | Result | Rule (level) |", "|---|---|---|---|"]
         for r in benign:
-            rule = r.get("rule") or {}
-            rd = (f"{rule['id']} ({rule['level']}): {rule['description']}" if rule else "-").replace("|", "\\|")
-            lines.append(f"| {r['platform']} | {r['title']} | {MARK[r['status']]} | {rd} |")
+            lines.append(f"| {r['platform']} | {r['title']} | {MARK[r['status']]} | {_desc(r.get('rule'))} |")
     return "\n".join(lines) + "\n"
 
 

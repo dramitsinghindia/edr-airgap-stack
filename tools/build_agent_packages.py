@@ -199,6 +199,7 @@ Var PasswordFile
 Var Group
 Var Standby
 Var WhatIf
+Var NoDecoys
 Var RelayField
 Var PasswordField
 
@@ -218,6 +219,11 @@ Function .onInit
   ${GetOptions} $R0 "/WHATIF" $R1
   ${IfNot} ${Errors}
     StrCpy $WhatIf "1"
+  ${EndIf}
+  ClearErrors
+  ${GetOptions} $R0 "/NODECOYS" $R1
+  ${IfNot} ${Errors}
+    StrCpy $NoDecoys "1"
   ${EndIf}
   ${If} ${Silent}
     ${If} $Relay == ""
@@ -272,6 +278,9 @@ Section "Install"
   ${EndIf}
   ${If} $Standby != ""
     StrCpy $2 '$2 -StandbyRelay "$Standby"'
+  ${EndIf}
+  ${If} $NoDecoys == "1"
+    StrCpy $2 '$2 -NoDecoys'
   ${EndIf}
   ${If} $WhatIf == "1"
     StrCpy $2 '$2 -WhatIf'
