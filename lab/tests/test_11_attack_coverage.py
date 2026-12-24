@@ -51,6 +51,8 @@ def test_attack_cases_detected():
         r = grade(case, found)
         if r["status"] != "detected" and "linux" in case:
             r["trace"] = _logtest(msgs[0])
+        if r["status"] != "detected" and found:
+            r["sample"] = found[0].get("data")
         results.append(r)
     (STATE / "attack-results.json").write_text(json.dumps(results, indent=2))
     # also in the job log, between markers, for when artifacts cannot be fetched
