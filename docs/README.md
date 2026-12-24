@@ -10,6 +10,8 @@ Kavach EDR documentation, by who needs it. (The product name is configurable; se
 | Install the agent on a computer | [endpoint-installation-guide.md](endpoint-installation-guide.md) (one page, for site staff) |
 | Configure, deploy and run the whole system | [user-manual.md](user-manual.md) |
 | Find a quick answer or a term | [faq.md](faq.md) |
+| See which attacks are detected, and how that is tested | [attack-coverage.md](attack-coverage.md), [detections.md](detections.md) |
+| See how a slow or broken WAN link behaves, measured | [wan-measurements.md](wan-measurements.md) |
 | See what changed | [../CHANGELOG.md](../CHANGELOG.md) |
 
 ## By role
@@ -18,7 +20,8 @@ Kavach EDR documentation, by who needs it. (The product name is configurable; se
 |---|---|
 | **EDR administrator** (plans, deploys, keeps it healthy) | [user-manual.md](user-manual.md) chapters 3-6 and 11-13, [deployment-runbook.md](deployment-runbook.md), [operations.md](operations.md), [security-hardening.md](security-hardening.md), [bandwidth.md](bandwidth.md), [edrctl-reference.md](edrctl-reference.md) |
 | **Update officer** (moves signed updates across the air gap) | [offline-updates.md](offline-updates.md), [user-manual.md](user-manual.md) chapter 10 |
-| **SOC analyst** (alerts, investigation, response) | [user-manual.md](user-manual.md) chapters 7-9 and 14 |
+| **SOC analyst** (alerts, investigation, response) | [user-manual.md](user-manual.md) chapters 7-9 and 14, [attack-coverage.md](attack-coverage.md) |
+| **Detection engineer** (rules and their tests) | [detections.md](detections.md), [attack-coverage.md](attack-coverage.md) |
 | **Regional administrator** (one SMS and its locations) | [user-manual.md](user-manual.md) chapters 7, 11 and 13, [operations.md](operations.md) |
 | **Site technician** (installs endpoints) | [endpoint-installation-guide.md](endpoint-installation-guide.md) |
 | **Evaluator / procurement / auditor** | [compliance-matrix.md](compliance-matrix.md), [gaps.md](gaps.md), [poc-atp.md](poc-atp.md), [deployment-plan.md](deployment-plan.md), [decisions.md](decisions.md), [../THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md), [../VERSIONS.yml](../VERSIONS.yml) |
@@ -36,6 +39,9 @@ Kavach EDR documentation, by who needs it. (The product name is configurable; se
 | [offline-updates.md](offline-updates.md) | Building, carrying, importing and rolling out signed update bundles; agent upgrades |
 | [operations.md](operations.md) | Daily routine, response actions, WAN monitoring, disaster recovery, backups |
 | [bandwidth.md](bandwidth.md) | What crosses the WAN, restart bursts, planning a location |
+| [wan-measurements.md](wan-measurements.md) | *Generated* lab measurements: quiet operation, bursts, an impaired link, a link outage, decoy isolation |
+| [detections.md](detections.md) | How detections are tested against ATT&CK techniques; how to add a case and a rule; rule-writing notes |
+| [attack-coverage.md](attack-coverage.md) | *Generated* result per technique and per everyday-activity case, with the rule that fires; Navigator layer in [attack-navigator-layer.json](attack-navigator-layer.json) |
 | [security-hardening.md](security-hardening.md) | FIPS, TLS, PKI, secrets, RBAC, MFA, agent protection, audit |
 | [branding.md](branding.md) | Product name and artwork: what is renamed, what is not, obligations |
 | [edrctl-reference.md](edrctl-reference.md) | *Generated* reference of every `edrctl` command |

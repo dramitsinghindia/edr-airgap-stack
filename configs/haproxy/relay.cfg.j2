@@ -15,18 +15,24 @@ defaults
     log global
     option tcplog
     option redispatch
-    retries 3
-    timeout connect 15s
+    retries 1
+    timeout connect 10s
     # agents keep long-lived connections; keep-alives every notify_time keep them open
     timeout client 2h
     timeout server 2h
 
-# Passive health checks only (observe): an active TLS check every few seconds would itself
-# use a noticeable share of a 64 kbps link. Failed connections mark a server down.
-{% set srv_opts = "ssl verify required ca-file " ~ tls_ca ~ " crt " ~ tls_cert ~ " check inter 30m fastinter 60s downinter 2m observe layer4 error-limit 3 on-error mark-down" %}
+# Health checks are passive while a server is up (observe): an active TLS check every few seconds
+# would itself use a noticeable share of a 64 kbps link. One failed connection marks a server down;
+# while down it is checked every 20 s (no cost while the WAN is down) and one success brings it back,
+# so a returning link carries the agents' backlog within seconds (measured: lab/tests/test_10_wan.py).
+{% set srv_opts = "ssl verify required ca-file " ~ tls_ca ~ " crt " ~ tls_cert ~ " check inter 30m fastinter 60s downinter 20s rise 1 observe layer4 error-limit 1 on-error mark-down" %}
 
 frontend wazuh_agents
     bind {{ relay_listen_address | default('0.0.0.0') }}:1514
+    # With no SMS reachable (WAN down), refuse agents instead of accepting connections that lead
+    # nowhere: an agent that believes it is connected sends its buffered events into the void.
+    # Refused, it keeps them in its local buffer (agent.queue_size) until the link returns.
+    tcp-request connection reject if { nbsrv(sms_wazuh) eq 0 }
     default_backend sms_wazuh
 backend sms_wazuh
 {% for s in sms_upstreams %}

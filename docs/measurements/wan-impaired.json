@@ -1,0 +1,19 @@
+{
+  "impairment": {
+    "delay_ms": 600,
+    "jitter_ms": 50,
+    "loss_pct": 1
+  },
+  "cap_kbps": 32,
+  "events": 300,
+  "rate_eps": 2.0,
+  "received": 300,
+  "duration_s": 306,
+  "latency_s": {
+    "p50": 212.2,
+    "p95": 259.99,
+    "max": 266.99
+  },
+  "uplink_kbps": 31.22,
+  "downlink_kbps": 1.49
+}

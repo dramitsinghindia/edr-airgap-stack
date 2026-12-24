@@ -1,0 +1,10 @@
+{
+  "events": 1000,
+  "cap_kbps": 32,
+  "drain_s": 153,
+  "drain_eps": 6.52,
+  "uplink_bytes": 505110,
+  "uplink_bytes_per_event": 505,
+  "uplink_kbps": 26.35,
+  "downlink_kbps": 2.07
+}

@@ -47,7 +47,7 @@ def test_derivations():
     # standby is the next SMS in the list (ring)
     assert (loc["c"].standby, loc["b"].standby, loc["a"].standby) == ("sms2", "sms3", "sms1")
     assert all(x.telemetry in ("standard", "minimal") for x in p.locations)     # never 'full' unless asked
-    assert loc["a"].eps == 2 and loc["b"].eps > loc["a"].eps                   # fair share of the cap, floor 2
+    assert loc["a"].eps == 50 and loc["b"].eps >= loc["a"].eps                 # fair share, never below Wazuh's 50
     assert loc["a"].queue_size == 50000 and loc["b"].queue_size == 20000
     assert loc["a"].window == "22:00-06:00"
     # sms1 fails -> c moves to sms2; counts include the default 25 % growth
@@ -57,17 +57,17 @@ def test_derivations():
 
 def test_explicit_values_win():
     d = make()
-    d["locations"][0].update(cap_kbps=32, telemetry="minimal", eps=7, window="22:00-06:00,13:00-14:00",
+    d["locations"][0].update(cap_kbps=32, telemetry="minimal", eps=70, window="22:00-06:00,13:00-14:00",
                              standby="sms2", sms="sms1")
     loc = plan.build(d).locations[0]
-    assert (loc.cap_kbps, loc.telemetry, loc.eps, loc.sms, loc.standby) == (32, "minimal", 7, "sms1", "sms2")
+    assert (loc.cap_kbps, loc.telemetry, loc.eps, loc.sms, loc.standby) == (32, "minimal", 70, "sms1", "sms2")
     assert loc.window == "22:00-06:00,13:00-14:00"
     assert loc.derived == []
 
 
 def test_auto_falls_back_to_minimal_then_refuses():
     d = make()
-    d["locations"][0]["endpoints"] = 60                      # 60 endpoints on 16 kbit/s
+    d["locations"][0]["endpoints"] = 40                      # 40 endpoints on 16 kbit/s
     loc = plan.build(d).locations[0]
     assert loc.telemetry == "minimal"
     d["locations"][0]["endpoints"] = 200
@@ -185,7 +185,7 @@ def test_render_writes_consistent_files(tmp_path):
     assert not (pol / "groups" / "old-location.yml").exists()          # stale generated file removed
     assert (pol / "groups" / "k8s-nodes-sms1.yml").exists()            # hand-written group kept
     eff = policy.resolve(pol)
-    assert eff["a"]["region"] == "sms3" and eff["a"]["settings"]["agent.eps"] == 2
+    assert eff["a"]["region"] == "sms3" and eff["a"]["settings"]["agent.eps"] == 50
     assert eff["a"]["sources"]["agent.eps"] == "group:a"
     report = (tmp_path / "plan.md").read_text()
     assert "| a | sms3* | sms1* | 14 | " in report and "| 64 | 16* |" in report
@@ -264,9 +264,10 @@ def test_traffic_and_sizing_model_overrides():
 
 
 def test_eps_bounds_configurable():
-    p = plan.build(make(defaults={"eps_min": 5, "eps_max": 8}))
-    assert all(5 <= x.eps <= 8 for x in p.locations)
-    assert "eps_min must not exceed" in problems(make(defaults={"eps_min": 9, "eps_max": 8}))
+    p = plan.build(make(defaults={"eps_min": 60, "eps_max": 80}))
+    assert all(60 <= x.eps <= 80 for x in p.locations)
+    assert "eps_min must not exceed" in problems(make(defaults={"eps_min": 90, "eps_max": 80}))
+    assert "eps_min: must be at least 50" in problems(make(defaults={"eps_min": 5}))
 
 
 def test_sms_needed():
@@ -365,3 +366,17 @@ def test_agent_buffer_covers_the_planned_outage():
     assert long.locations[0].queue_size == plan.WAZUH_MAX_QUEUE
     assert any("covers about" in w for w in long.warnings)
     assert "outage_hours must be a positive" in problems(make(defaults={"outage_hours": 0}))
+
+
+def test_auto_telemetry_keeps_outage_catch_up_short():
+    # 13 endpoints on a 64 kbit/s link: 'standard' fits the cap, but after a 24 h outage its backlog would
+    # take most of a day to send, so auto picks 'minimal'; a generous limit keeps 'standard'
+    one = [{"name": "x", "relay": "10.101.9.5", "lan": "10.101.9.0/24", "link_kbps": 64, "endpoints": 13}]
+    loc = plan.build(make(locations=one)).locations[0]
+    assert loc.telemetry == "minimal" and loc.catchup_hours <= 8
+    loc = plan.build(make(locations=one, defaults={"max_catchup_hours": 48})).locations[0]
+    assert loc.telemetry == "standard" and loc.catchup_hours > 8
+    # an explicit level is kept, with a warning
+    one[0]["telemetry"] = "standard"
+    p = plan.build(make(locations=one))
+    assert p.locations[0].telemetry == "standard" and any("backlog takes about" in w for w in p.warnings)

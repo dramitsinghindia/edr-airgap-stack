@@ -2,8 +2,8 @@
 region: sms5
 description: 'loc058: 8 endpoints, 64 kbit/s link, EDR cap 16 kbit/s'
 settings:
-  telemetry.level: standard
-  agent.eps: 2
+  telemetry.level: minimal
+  agent.eps: 50
   agent.queue_size: 50000
   bandwidth.cap_kbps: 16
   bandwidth.bulk_window: 22:00-06:00

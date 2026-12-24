@@ -89,8 +89,8 @@ def _check(path, key, value):
         raise PolicyError(f"{path}: {key} must be {typ.__name__}")
     if key == "telemetry.level" and value not in LEVELS:
         raise PolicyError(f"{path}: telemetry.level must be one of {LEVELS}")
-    if key == "agent.eps" and not 1 <= value <= 1000:
-        raise PolicyError(f"{path}: agent.eps must be 1..1000 (Wazuh limit)")
+    if key == "agent.eps" and not 50 <= value <= 1000:
+        raise PolicyError(f"{path}: agent.eps must be 50..1000 (Wazuh agents send at least 50 events/s)")
     if key in ("bandwidth.cap_kbps", "bandwidth.bulk_kbps") and value < 1:
         raise PolicyError(f"{path}: {key} must be >= 1")
 

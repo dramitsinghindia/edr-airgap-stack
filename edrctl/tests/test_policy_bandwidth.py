@@ -69,7 +69,7 @@ def test_global_lock_applies_to_regions(pdir):
 
 @pytest.mark.parametrize("bad,msg", [
     ("settings: {telemetry.level: verbose}", "telemetry.level"),
-    ("settings: {agent.eps: 5000}", "1..1000"),
+    ("settings: {agent.eps: 5000}", "50..1000"),
     ("settings: {agent.eps: true}", "integer"),
     ("settings: {no.such: 1}", "unknown setting"),
     ("color: red", "unknown top-level"),
