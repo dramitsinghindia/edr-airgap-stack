@@ -55,3 +55,21 @@ def test_changed_decoy_isolates_endpoint():
     (STATE / "decoy-isolation.json").write_text(json.dumps(report, indent=2))
     print(json.dumps(report))
     assert int(alert["rule"]["level"]) == 15
+
+
+def test_known_bad_file_written_is_quarantined():
+    """A file whose SHA-256 is on the IOC list (lab/iocs.csv) is alerted (100203) and quarantined automatically."""
+    path = "/srv/data/invoice-tool.bin"
+    sh("agent1", f"printf 'kavach lab ioc test file\\n' > {path}")
+
+    def ioc_alert():
+        for svc in ("sms1", "sms2"):
+            for a in alerts(svc, "invoice-tool.bin"):
+                if a["rule"]["id"] == "100203" and a["agent"]["name"] == "agent1":
+                    return a
+        return None
+    a = wait(ioc_alert, 300, 5, what="alert 100203 for the known-bad file")
+    assert "T1105" in a["rule"]["mitre"]["id"]
+    wait(lambda: sh("agent1", f"test -e {path}", check=False).returncode != 0, 300, 5, what="automatic quarantine")
+    log = sh("agent1", "cat /var/ossec/logs/active-responses.log").stdout
+    assert "action=quarantine status=ok" in log, log[-1500:]

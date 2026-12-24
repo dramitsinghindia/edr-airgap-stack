@@ -99,8 +99,8 @@
   </rule>
   <rule id="100203" level="13">
     <if_sid>550,554</if_sid>
-    <list field="syscheck.sha256_after" lookup="match_key">etc/lists/edr-ioc-sha256</list>
-    <description>IOC: known-malicious file written to $(syscheck.path)</description>
+    <list field="sha256" lookup="match_key">etc/lists/edr-ioc-sha256</list>
+    <description>IOC: known-malicious file written to $(file)</description>
     <mitre><id>T1105</id></mitre>
     <group>edr_ioc,edr_auto_quarantine,</group>
   </rule>
@@ -121,19 +121,21 @@
     <group>edr_ransomware,edr_auto_isolate,</group>
   </rule>
 
+  <!-- File integrity events: the path is the static field "file", the new hashes "md5", "sha1",
+       "sha256" ("syscheck.path" is only the name in the alert output and does not match). -->
   <!-- Ransomware decoys (edrctl policy key decoys.enabled; files placed by the installers). Nothing
        legitimate writes to them: reading is not reported, any change, deletion or rename is. -->
   <rule id="100310" level="15">
     <if_sid>550,553</if_sid>
-    <field name="syscheck.path" type="pcre2">(?i)[\\/](!0000|zzzz)-edr-decoy\.(docx|xlsx|pdf)$</field>
-    <description>Ransomware decoy $(syscheck.path) changed or deleted - isolating endpoint</description>
+    <field name="file" type="pcre2">(?i)[\\/](!0000|zzzz)-edr-decoy\.(docx|xlsx|pdf)$</field>
+    <description>Ransomware decoy $(file) changed or deleted - isolating endpoint</description>
     <mitre><id>T1486</id></mitre>
     <group>edr_ransomware,edr_decoy,edr_auto_isolate,</group>
   </rule>
   <rule id="100311" level="15">
     <if_sid>554</if_sid>
-    <field name="syscheck.path" type="pcre2">(?i)[\\/](!0000|zzzz)-edr-decoy\.(docx|xlsx|pdf)[.~_-][^\\/]+$</field>
-    <description>Ransomware decoy renamed to $(syscheck.path) (encrypted copy) - isolating endpoint</description>
+    <field name="file" type="pcre2">(?i)[\\/](!0000|zzzz)-edr-decoy\.(docx|xlsx|pdf)[.~_-][^\\/]+$</field>
+    <description>Ransomware decoy renamed to $(file) (encrypted copy) - isolating endpoint</description>
     <mitre><id>T1486</id></mitre>
     <group>edr_ransomware,edr_decoy,edr_auto_isolate,</group>
   </rule>

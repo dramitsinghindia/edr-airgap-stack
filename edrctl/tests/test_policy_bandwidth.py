@@ -174,7 +174,7 @@ def test_decoy_names_match_installers_and_rules():
     import re
     repo = Path(__file__).resolve().parents[2]
     rules = (repo / "configs/wazuh/rules/0900-edr_rules.xml").read_text()
-    pattern = re.search(r'id="100310".*?<field name="syscheck.path" type="pcre2">\(\?i\)(.*?)</field>', rules, re.S).group(1)
+    pattern = re.search(r'id="100310".*?<field name="file" type="pcre2">\(\?i\)(.*?)</field>', rules, re.S).group(1)
     for name in policy.DECOY_NAMES:
         assert "edr-decoy" in name and re.search(pattern, "C:\\Users\\Public\\Documents\\" + name, re.I), name
         for installer in ("agents/linux/install-edr-agent.sh", "agents/macos/install-edr-agent.sh",
