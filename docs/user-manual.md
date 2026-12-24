@@ -130,8 +130,9 @@ cd ansible && ansible-playbook playbooks/site.yml --ask-vault-pass
 | `defaults.endpoints_per_location` | Endpoint count assumed for a location that gives none | 10 |
 | `defaults.growth_percent` | Room for growth: every check is made for this many more endpoints than listed, so endpoints can be added without re-planning | 25 |
 | `defaults.sms_capacity_endpoints` | Endpoints one SMS may carry, **including** a failed neighbour's (per SMS: `capacity_endpoints`) | 1000 |
-| `defaults.eps_min` / `eps_max` | Bounds of the derived per-agent event rate | 2 / 100 |
+| `defaults.eps_min` / `eps_max` | Bounds of the derived per-agent event rate (Wazuh agents never send slower than 50/s) | 50 / 100 |
 | `defaults.outage_hours` | WAN outage each agent's buffer must cover; the planner sizes `agent.queue_size` for it (Wazuh allows up to 100 000 events) and warns where it cannot | 24 |
+| `defaults.max_catchup_hours` | After such an outage, the location's backlog must be sent within this; `telemetry: auto` picks a leaner level where needed, an explicit level gets a warning | 8 |
 | `defaults.sync_bwlimit_percent` | Share of the cap that content sync may use inside its window | 75 |
 | `model` | Traffic and sizing figures the planner uses (see 3.2); set them from your own measurements | built-in estimates |
 | `locations` / `locations_csv` | The locations, listed in the file and/or in a CSV register | none yet (warning) |
@@ -150,7 +151,7 @@ cd ansible && ansible-playbook playbooks/site.yml --ask-vault-pass
 | `cap_kbps` | EDR cap on the link | `cap_percent` of the link, within floor and ceiling |
 | `telemetry` | `minimal`, `standard` or `full` | `defaults.telemetry` |
 | `window` | Transfer window for updates | `defaults.transfer_window` |
-| `eps` | Events per second each agent may send (the rest waits in the agent's buffer) | the endpoint's share of the cap, within `eps_min`-`eps_max` |
+| `eps` | Events per second each agent may send (at least 50; on slow links the relay's cap is the real limit) | the endpoint's share of the cap, within `eps_min`-`eps_max` |
 
 ### 3.2 The planning model
 
@@ -271,7 +272,7 @@ endpoints with that group name.
 | Setting | Meaning | Default |
 |---|---|---|
 | `telemetry.level` | `minimal`: key Security events, Sysmon process/driver/LSASS/registry events, Defender, service installs. `standard`: adds network and DNS (Sysmon 3, 22), file creation, PowerShell script blocks, AppLocker, Linux auditd. `full`: every event of those channels | standard |
-| `agent.eps` | Events per second the agent sends (also the FIM event rate); bursts wait in the agent buffer | 100 |
+| `agent.eps` | Events per second the agent sends (also the FIM event rate); 50 to 1000 | 100 |
 | `agent.queue_size` | Agent buffer size in events (store-and-forward while the link is down) | 20000 |
 | `sync.max_eps` | Inventory and FIM state sync rate; 0 = by level (1 / 5 / 10) | 0 |
 | `fim.realtime` / `fim.scheduled` | Paths watched in real time / on schedule | - |
@@ -468,6 +469,12 @@ Each location's cap, telemetry level, event rate and transfer window come from t
 ([section 3](#3-configuring-the-deployment)); `docs/deployment-plan.md` shows the planned use of every cap.
 Background and figures: [bandwidth.md](bandwidth.md).
 
+**When a link goes down** the endpoints keep protecting themselves and buffer their events; the relay
+refuses them until it can reach an SMS again, so nothing is sent into a dead link. When the link returns,
+the backlog is sent within the cap and new alerts from that location queue behind it: the plan's
+*Outage cover* and *Catch-up* columns give both durations per location. Lab measurements (bursts, a
+satellite-like link, a 15-minute outage): [wan-measurements.md](wan-measurements.md).
+
 **Watching a link** (on the relay):
 
 ```sh
@@ -478,7 +485,7 @@ journalctl -u edr-sync              # update transfers, skips outside the window
 On an SMS, `tc -s class show dev <wan-if>` shows one class per location served.
 
 **If a location is congested** (alerts arrive late, agents show as disconnected and reconnect): first check
-the plan (`edrctl plan check`) with the real endpoint count; then lower `telemetry` or `eps` for that
+the plan (`edrctl plan check`) with the real endpoint count; then lower `telemetry` for that
 location, or raise `cap_kbps`; render and re-run the relay and SMS playbooks. A one-off planning check
 without editing the plan: `edrctl bandwidth budget --link-kbps 64 --cap-kbps 16 --endpoints 20 --level minimal`.
 
@@ -507,7 +514,7 @@ without editing the plan: `edrctl bandwidth budget --link-kbps 64 --cap-kbps 16 
 | Endpoint enrolls but stays "never connected" | Relay tunnel down, or the relay cannot reach its SMS on 11514-11515/18000 | On the relay: `systemctl status haproxy`, `journalctl -u haproxy`; firewall between relay and SMS |
 | SMS log: `Agent key already in use` repeating | The endpoint reconnected while its old connection was still open, typically after a congested link | Clears by itself within about a minute; if frequent, the location is over budget: [section 11](#11-bandwidth) |
 | Console shows "Timeout executing API request" for an action, but the action happened | The SMS confirms delivery to the endpoint over the slow location link | The API allows 60 s (`configs/wazuh/api/api.yaml`, applied by the manager role); if it still times out, the location link is congested ([11](#11-bandwidth)) |
-| Alerts from one location arrive late | Cap reached (`overlimits` growing on class 1:10) | Lower telemetry/eps or raise the cap ([11](#11-bandwidth)) |
+| Alerts from one location arrive late | Cap reached (`overlimits` growing on class 1:10), or a backlog after an outage is still being sent (see *Catch-up* in `docs/deployment-plan.md`) | Lower telemetry or raise the cap ([11](#11-bandwidth)) |
 | Endpoint cannot download updates from the relay (HTTP 403/404) | Request from outside the location LAN, or no bundle published yet | Check `lan` in the plan; `edrctl repo status` on the relay |
 | `edrctl sync` prints `skipped: outside transfer window` | Normal outside the window | Wait, or run with `--force` |
 | `edrctl sync` exits 2 with `hash mismatch` / `BAD signature` | The upstream copy is damaged or was tampered with; it was rejected and moved to `rejected/` | Check the upstream tier; the previous bundle stays published. Investigate the audit log. |

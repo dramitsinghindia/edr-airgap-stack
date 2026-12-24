@@ -153,6 +153,19 @@ def settled():
                 return True
         return False
     wait(ok, 1200, 5, what="agent1 to deliver labelled events")
+    # After (re)starting, agents send inventory, configuration assessment and FIM state; on a slow link
+    # that fills the cap for a while. Record how long, then measure on a quiet link.
+    restarted = time.time()
+    busy = None
+    while time.time() - restarted < 3600:
+        up0, _ = _bytes()
+        time.sleep(60)
+        up1, _ = _bytes()
+        if (up1 - up0) * 8 / 60 / 1000 < CAP_KBPS * 0.3:
+            busy = time.time() - restarted - 60
+            break
+    _save("startup", {"cap_kbps": CAP_KBPS, "endpoints": 2, "telemetry_level": "minimal",
+                      "startup_busy_s": round(busy) if busy is not None else None})
     yield
     _restore()
 

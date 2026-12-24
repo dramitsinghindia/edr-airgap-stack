@@ -23,8 +23,23 @@ When an agent restarts (new group configuration, upgrade, reboot) it re-synchron
 database with the manager. Unbounded, the first lab runs showed this burst filling a 32 kbit/s location for several
 minutes. Alerts waited behind it, and agents gave up and reconnected (`Agent key already in use` on the SMS). The policy
 renderer therefore caps state sync by telemetry level (`sync.max_eps`: 1 / 5 / 10 messages per second for minimal /
-standard / full) and ties FIM's event rate to `agent.eps`. On 64 kbps locations, `agent.eps: 5` with
-`agent.queue_size: 50000` keeps bursts in the endpoint's local buffer rather than in the WAN queue.
+standard / full) and ties FIM's event rate to `agent.eps`.
+
+Wazuh agents never send slower than 50 events per second (a lower `agent.eps` is raised to 50), which is
+more than a slow location's whole cap. On slow links the relay's shaper is therefore what limits a
+location, and its fq_codel queue shares the cap fairly between the endpoints' connections; a burst waits in
+the network path, not in the agent's buffer. Measured figures for bursts, an impaired link and a link
+outage: [wan-measurements.md](wan-measurements.md).
+
+**Planning figure per event.** The lab measured about 500 bytes on the wire per event (each event is its
+own compressed, encrypted message inside the relay's TLS tunnel), and the planner uses 500. Real events
+vary in size: set `model: {bytes_per_event: ...}` from the PoC measurement.
+
+**Link outages.** Agents buffer events locally (`agent.queue_size`, sized by the planner for
+`outage_hours`). While no SMS can be reached the relay refuses agent connections, so the events stay in
+that buffer; when the link returns they are sent, sharing the cap with live traffic. New alerts from the
+location queue behind the backlog, so the planner reports each location's *catch-up* time and, with
+`telemetry: auto`, chooses the richest level that catches up within `max_catchup_hours` (8 by default).
 
 ## Planning a location
 

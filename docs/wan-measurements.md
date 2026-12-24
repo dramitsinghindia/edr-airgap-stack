@@ -10,20 +10,27 @@ Each figure is from one CI run (`lab/tests/test_07_bandwidth.py`, `test_10_wan.p
 
 | Situation | Result |
 |---|---|
-| Burst of 1000 events at once | drained in 153 s (6.52 events/s, the planned rate); 26.35 kbit/s up, inside the cap; 505 bytes per event on the wire |
+| Burst of 1000 events at once | delivered in 153 s (6.52 events/s, limited by the cap); 26.35 kbit/s up, inside the cap; 505 bytes per event on the wire |
 | 600 ms delay, 50 ms jitter, 1 % packet loss on the link | 300 of 300 events arrived; delay from event to alert: median 212.2 s, 95 % within 259.99 s |
 | Link silent for 15 minutes while the endpoint kept logging (3.0 events/s) | 1503 of 3240 events arrived (**1737 lost**); backlog delivered 3726 s after the link returned, at 1.65 kbit/s (inside the cap) |
 
 ## What happens during a link outage
 
-The relay keeps the endpoints' connections open on the LAN while the WAN is silent. Each agent keeps
-producing events into its local buffer (`agent.queue_size`, 50 000 events at the minimal and standard
-levels). When the agent's connection to the manager times out it reconnects in a loop; when the link
-returns, the buffer drains at the planned event rate (`agent.eps`), so the backlog never exceeds the
-location's cap and alerts from other locations are not delayed.
+1. The agents' connections through the relay stall; what they already sent waits in the network path
+   and is delivered when the link returns, if the outage is shorter than TCP's give-up time (about 15 min).
+2. Each agent notices the manager is silent, closes its connection and tries again. The relay tries its
+   SMS, fails, marks it down and from then on **refuses** agent connections (`relay.cfg.j2`), so agents
+   keep their events in their local buffer (`agent.queue_size`, sized by the planner for `outage_hours`).
+3. While an SMS is down the relay checks it every 20 s. When the link returns the relay accepts agents
+   again within seconds, and the buffers are sent inside the location's cap. New alerts from the
+   location queue behind the backlog: the plan shows each location's *Outage cover* and *Catch-up*.
 
-How long an outage the buffer covers depends on how many events an endpoint produces:
-`queue_size / events per second`. `edrctl plan` reports it for each location as *outage cover*.
+Before the relay refused connections, the first measurement lost 1,737 of 3,240 events: the relay
+accepted the agents' connection attempts during the outage and right after it, and the agents sent
+their buffered events into connections that led nowhere.
+
+Wazuh agents never send slower than 50 events per second, more than a slow location's whole cap, so
+the relay's shaper is what limits a location; its fq_codel queue shares the cap between endpoints.
 
 Agent log during the measured outage (abridged):
 

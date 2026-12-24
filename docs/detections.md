@@ -35,6 +35,23 @@ not prove an endpoint records the event (that depends on Sysmon, audit and Defen
 shipped), and an attacker can vary a technique beyond these samples. The pilot adds live tests on real
 Windows endpoints with Atomic Red Team ([poc-atp.md](poc-atp.md)).
 
+## Which telemetry level each detection needs
+
+A rule can only fire on events the endpoint sends, and the telemetry level of its location decides that
+(`telemetry.level`, chosen by the planner or set per location):
+
+| Detections | Events | Sent at |
+|---|---|---|
+| Windows process, injection, LSASS, Run-key rules (Sysmon 1, 8, 10, 13); services (System 7045); accounts, groups, log clearing, failed logons (Security 4720, 4732, 1102, 4625) | Sysmon, System, Security | all levels |
+| Defender detections, ransomware decoys, file changes | Defender log, file integrity monitoring | all levels |
+| Network and DNS IOC rules (Sysmon 3, 22); PowerShell script blocks | Sysmon, PowerShell | standard, full |
+| **Linux** process, persistence, privilege and tampering rules (101100-101117) | Linux audit log | **standard, full** |
+| Linux SSH brute force, account creation (syslog) | syslog, auth log | all levels |
+
+At a location planned at *minimal* telemetry (slow links, see `docs/deployment-plan.md`), Linux endpoints
+therefore get only the syslog-based detections. Where Linux servers matter, give that location a higher cap
+or set `telemetry: standard` for it (the planner warns if the link cannot carry it).
+
 ## Adding a detection
 
 1. **Write the case first**, in `detections/cases/windows.yml` or `linux.yml`:

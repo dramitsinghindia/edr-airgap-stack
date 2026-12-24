@@ -1,5 +1,46 @@
 # Changelog
 
+## 1.1.0 - 2026-12-24
+
+### Detection
+- **ATT&CK detection tests.** `detections/cases/` holds 59 attack-technique cases (Windows Sysmon, Security,
+  System, Defender events; Linux audit records and syslog) and 16 everyday-administration cases. CI job
+  *detections* replays them through a manager with the production rules and fails on any missed technique
+  or false positive. Coverage page with the rule per technique and an ATT&CK Navigator layer:
+  `docs/attack-coverage.md`. Method and rule-writing notes: `docs/detections.md`.
+- **New rules 101000-101117** (`0910-edr_attack_rules.xml`): before them 12 of the 59 cases were detected,
+  now all 59. Windows: encoded and download-cradle PowerShell, Office spawning shells, script hosts, WMI and
+  WinRM execution, LOLBins (mshta, regsvr32, rundll32, certutil, bitsadmin), Run keys, scheduled tasks and
+  services in user folders, Defender/firewall/Sysmon/audit-policy tampering, log clearing, masquerading,
+  thread injection, LSASS/SAM/NTDS credential theft, domain discovery, SSH tunnels, rclone exfiltration,
+  stopping backup and security services. Linux: reverse shells, netcat, programs in /tmp, download-and-run,
+  setuid, shadow file access, EDR service stops, log and history wiping, authorized_keys, cron, systemd
+  units, account files, sudoers, kernel modules, ptrace, EDR configuration changes. Corrected ATT&CK mappings
+  of four Wazuh rules.
+- **Ransomware decoys.** The installers place hidden decoy files in users' Documents folders (Linux: home
+  folders, /root, /srv, /opt); any change, deletion or rename raises alert 100310/100311 and isolates the
+  endpoint automatically (measured in the lab: alert after 5 s, isolated after 11 s over a 32 kbit/s link).
+  Policy key `decoys.enabled`; installer options `/NODECOYS`, `--no-decoys`.
+
+### WAN behaviour (measured)
+- New CI job *wan* measures a location under a satellite-like link (600 ms, 1 % loss), a 1,000-event
+  burst and a 15-minute silent outage: `docs/wan-measurements.md`.
+- **Fixed: events lost during a link outage.** The relay accepted agent connections while no SMS was
+  reachable, so agents sent buffered events into a dead link (1,737 of 3,240 events lost in the first
+  measurement). The relay now refuses agents while no SMS is reachable, marks an SMS down after one failed
+  connection, and rechecks it every 20 s.
+- Planner: agent buffer sized for `outage_hours` (default 24); new report columns *Outage cover* and
+  *Catch-up*; with `telemetry: auto` the richest level that sends a location's outage backlog within
+  `max_catchup_hours` (default 8) is chosen. Planning figure per event raised from 180 to the measured
+  500 bytes; per-agent event rate never below 50/s (Wazuh's minimum, which ignored lower settings).
+
+### Fixed
+- File integrity rules used the alert field names (`syscheck.path`, `syscheck.sha256_after`) that rules
+  cannot match: the IOC-on-file-write rule 100203 never fired. Now `file` / `sha256`, tested in the lab
+  (known-bad file written → alerted and quarantined).
+- Rules lint: an undeclared `$name` in a rules file (read as an XML variable) stops the manager from
+  starting; `tools/attack_report.py --check` and CI now catch it.
+
 ## 1.0.0 - 2026-12-24
 
 First release of Kavach EDR, the air-gapped EDR stack.

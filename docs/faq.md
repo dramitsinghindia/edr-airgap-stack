@@ -47,7 +47,9 @@ telemetry level and event rate that fit that share; [bandwidth.md](bandwidth.md)
 
 **What happens when a location's WAN link is down?**
 Endpoints keep protecting themselves (anti-malware, local rules, firewall isolation stays in place) and buffer
-their events locally; the buffer is sent when the link returns.
+their events locally (`docs/deployment-plan.md`, *Outage cover*: 30 hours to weeks depending on the
+telemetry level). The relay refuses them while no SMS is reachable, so nothing is sent into the dead link;
+when it returns the backlog is sent within the cap (*Catch-up*). Measured: [wan-measurements.md](wan-measurements.md).
 
 **What happens when an SMS fails?**
 Its relays switch to the standby SMS automatically; endpoints notice nothing. The planner checks that every
