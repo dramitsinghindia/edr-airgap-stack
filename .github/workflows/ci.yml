@@ -10,16 +10,22 @@ on:
         description: Upload full lab logs even on success
         type: boolean
         default: true
+      suite:
+        description: "Which lab suites to run: all, detections (minutes) or wan (about an hour)"
+        type: choice
+        options: [all, detections, wan]
+        default: all
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}-${{ inputs.suite || 'all' }}
   cancel-in-progress: true
 
 jobs:
   lint:
+    if: ${{ (inputs.suite || 'all') == 'all' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -33,11 +39,12 @@ jobs:
       - name: Python (ruff)
         run: |
           (cd edrctl && ruff check src tests)
-          ruff check --select E,F,W,B --line-length 150 lab tests tools/gen_cli_reference.py tools/build_agent_packages.py
+          ruff check --select E,F,W,B --line-length 150 lab tests tools/gen_cli_reference.py tools/build_agent_packages.py tools/attack_report.py
+          python3 tools/attack_report.py --check
       - name: Shell (shellcheck)
         run: |
           shellcheck -s sh configs/wazuh/active-response/isolate-host configs/wazuh/active-response/edr-response \
-            deploy/pki/edr-pki.sh lab/run-e2e.sh lab/images/*/entrypoint.sh
+            deploy/pki/edr-pki.sh lab/run-e2e.sh lab/run-detections.sh lab/images/*/entrypoint.sh
           find agents -name '*.sh' -print0 | xargs -0 -r shellcheck
       - name: XML (rules, Sysmon)
         run: |
@@ -92,6 +99,7 @@ jobs:
         run: sudo -E env "PATH=$PATH" python -m pytest -q -rs tests edrctl/tests/test_policy_bandwidth.py
 
   packages:
+    if: ${{ (inputs.suite || 'all') == 'all' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -106,6 +114,7 @@ jobs:
         with: { name: agent-packages, path: agent-packages/, retention-days: 7 }
 
   windows:
+    if: ${{ (inputs.suite || 'all') == 'all' }}
     runs-on: windows-latest
     needs: packages
     timeout-minutes: 20
@@ -149,6 +158,7 @@ jobs:
           Write-Host 'single-file setup OK'
 
   staging-sources:
+    if: ${{ (inputs.suite || 'all') == 'all' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -158,7 +168,33 @@ jobs:
       - name: Every vendor download URL in staging/sources.yml resolves
         run: pip install pyyaml && python3 staging/check_sources.py
 
+  detections:
+    if: ${{ contains(fromJSON('["all", "detections"]'), inputs.suite || 'all') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Prepare host
+        run: pip install ./edrctl jinja2 pytest pyyaml
+      - name: ATT&CK detection cases against the production ruleset
+        env:
+          ARTIFACTS_DIR: ${{ github.workspace }}/detection-artifacts
+        run: lab/run-detections.sh
+      - name: Coverage report
+        if: always()
+        run: python3 tools/attack_report.py detection-artifacts/attack-results.json --out detection-artifacts || true
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: detection-artifacts
+          path: detection-artifacts/
+          retention-days: 14
+
   e2e:
+    if: ${{ (inputs.suite || 'all') == 'all' }}
     needs: [unit]
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -185,6 +221,7 @@ jobs:
           retention-days: 14
 
   wan:
+    if: ${{ contains(fromJSON('["all", "wan"]'), inputs.suite || 'all') }}
     needs: [unit]
     runs-on: ubuntu-latest
     timeout-minutes: 150
