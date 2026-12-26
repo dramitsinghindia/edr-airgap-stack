@@ -85,8 +85,22 @@ sources:
     version: "15.3"
     run: |
       set -e
-      curl -fsS -o /tmp/Sysmon.zip https://download.sysinternals.com/files/Sysmon.zip
-      python3 -c 'import zipfile,sys; z=zipfile.ZipFile("/tmp/Sysmon.zip"); [z.extract(n, sys.argv[1]) for n in ("Sysmon64.exe","Sysmon.exe","Sysmon64a.exe") if n in z.namelist()]' "$EDR_COMPONENT_DIR"
+      curl -fsSL -o /tmp/Sysmon.zip https://download.sysinternals.com/files/Sysmon.zip
+      # member names vary in case and folder between Sysinternals releases: match on the file name
+      python3 - "$EDR_COMPONENT_DIR" <<'PY'
+      import os, sys, zipfile
+      want = {"sysmon64.exe": "Sysmon64.exe", "sysmon.exe": "Sysmon.exe", "sysmon64a.exe": "Sysmon64a.exe"}
+      z = zipfile.ZipFile("/tmp/Sysmon.zip")
+      got = []
+      for n in z.namelist():
+          base = os.path.basename(n).lower()
+          if base in want:
+              open(os.path.join(sys.argv[1], want[base]), "wb").write(z.read(n))
+              got.append(want[base])
+      if "Sysmon64.exe" not in got:
+          sys.exit("Sysmon64.exe not in Sysmon.zip; members: " + ", ".join(z.namelist()))
+      print("sysmon:", ", ".join(got))
+      PY
 
   # ---------------- Falco 0.45.2 (container hosts) and its rules
   - {type: http, component: falco, version: 0.45.2, url: "https://download.falco.org/packages/deb/stable/falco-0.45.2-x86_64.deb"}
