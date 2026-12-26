@@ -355,6 +355,8 @@ def main(argv=None) -> int:
     payload = a.payload.resolve()
     brand_file = payload / "edr-config" / "branding.json"
     brand = json.loads(brand_file.read_text()) if brand_file.exists() else {"product_name": "EDR", "short_name": "edr"}
+    # makensis runs in a build directory, so its output path must be absolute
+    a.out, a.payload = a.out.resolve(), a.payload.resolve()
     a.out.mkdir(parents=True, exist_ok=True)
     built = []
     for name, spec in platforms(v).items():
