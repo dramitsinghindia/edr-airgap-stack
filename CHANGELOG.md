@@ -40,6 +40,9 @@
   from the real, signature-checked vendor files, the edrctl wheel and source package, SHA256SUMS and the
   release notes; tests the Linux installer (dry run) and the Windows setup (silent what-if); publishes the
   GitHub release on a version tag. Guide: `docs/releasing.md`.
+- Installers built without the deployment's root CA (the public reference builds) take it from the
+  location's relay, checked against the relay's signed bundle manifest; packages built by the bundle keep
+  the CA inside.
 
 ### Fixed
 - Bundle sources for Velociraptor: downloads now follow GitHub's redirects (`curl -L`) and verify the

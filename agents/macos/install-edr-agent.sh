@@ -23,7 +23,10 @@ if [ "$(uname -m)" = arm64 ]; then PKG=arm64; VA=arm64; else PKG=intel64; VA=amd
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 get() { # get <relative path> <dest>: from the package (--source) or the relay; region/* always from the relay
   case "$1" in region/*) curl -fsS -o "$2" "$BASE/$1"; return ;; esac
-  if [ -n "$SOURCE" ]; then cp "$SOURCE/payload/$1" "$2"; else curl -fsS -o "$2" "$BASE/$1"; fi
+  # a package without the deployment's root CA (public reference build) takes it from the relay
+  if [ -n "$SOURCE" ] && [ -f "$SOURCE/payload/$1" ]; then cp "$SOURCE/payload/$1" "$2"
+  elif [ -n "$SOURCE" ] && [ "$1" != edr-config/root-ca.pem ]; then echo "$1 is not in the package" >&2; return 1
+  else curl -fsS -o "$2" "$BASE/$1"; fi
 }
 
 # Product branding from the bundle (deployment.yml -> edr-config/branding.json); defaults otherwise

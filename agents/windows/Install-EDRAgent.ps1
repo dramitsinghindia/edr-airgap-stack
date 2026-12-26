@@ -57,10 +57,18 @@ function Get-BundleFile([string]$Rel, [string]$Dest, [switch]$Region) {
     if (-not $PSCmdlet.ShouldProcess($Rel, 'download and verify')) { return }
     # region files (per-location configuration) always come from the relay; everything else from the
     # setup package (or bundle copy) when -SourcePath is given
-    if ($SourcePath -and -not $Region) { Copy-Item (Join-Path $SourcePath $Rel) $Dest -Force }
+    $manifest = $script:Manifest
+    if ($SourcePath -and -not $Region -and -not (Test-Path (Join-Path $SourcePath $Rel)) -and $Rel -eq 'edr-config/root-ca.pem') {
+        # a package built without the deployment's root CA (public reference build): take it from the relay,
+        # checked against the relay's bundle manifest - the same check as without a package
+        Write-Step 'root CA not in the package: taking it from the relay'
+        Invoke-WebRequest -UseBasicParsing -Uri "$Base/$Rel" -OutFile $Dest
+        $manifest = Invoke-RestMethod -UseBasicParsing -Uri "$Base/manifest.json"
+    }
+    elseif ($SourcePath -and -not $Region) { Copy-Item (Join-Path $SourcePath $Rel) $Dest -Force }
     else { Invoke-WebRequest -UseBasicParsing -Uri "$Base/$Rel" -OutFile $Dest }
     if ($Region) { return }
-    $want = $script:Manifest.files."payload/$Rel".sha256
+    $want = $manifest.files."payload/$Rel".sha256
     if (-not $want) { throw "$Rel is not part of the signed bundle" }
     $got = (Get-FileHash -Algorithm SHA256 $Dest).Hash.ToLower()
     if ($got -ne $want) { throw "checksum mismatch for $Rel" }

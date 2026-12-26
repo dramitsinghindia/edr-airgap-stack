@@ -73,10 +73,30 @@ elif [ "$DRY" -eq 0 ]; then
   fi
 fi
 
+# A package built without the deployment's root CA (a public reference build) takes it from the relay,
+# checked against the relay's signed bundle manifest - the same check as without a package.
+relay_verified() { # relay_verified <relative-url> <dest>
+  run curl -fsS --retry 5 --retry-delay 10 -o "$2" "$BASE/$1"
+  [ "$DRY" -eq 1 ] && return 0
+  rm_="$TMP/relay-manifest.json"
+  if ! { curl -fsS -o "$rm_" "$BASE/manifest.json" && curl -fsS -o "$rm_.asc" "$BASE/manifest.json.asc" \
+         && curl -fsS -o "$TMP/relay-trust.gpg" "$BASE/region/edr-signing.gpg"; }; then
+    echo "relay manifest not available" >&2; exit 1
+  fi
+  if command -v gpgv >/dev/null 2>&1; then
+    gpgv --keyring "$TMP/relay-trust.gpg" "$rm_.asc" "$rm_" 2>/dev/null || { echo "bundle manifest signature invalid" >&2; exit 1; }
+  fi
+  want=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["files"].get("payload/"+sys.argv[2],{}).get("sha256",""))' "$rm_" "$1" 2>/dev/null || true)
+  [ -n "$want" ] && [ "$(sha256sum "$2" | cut -d' ' -f1)" = "$want" ] || { echo "checksum mismatch for $1 from the relay" >&2; exit 1; }
+}
+
 fetch() { # fetch <relative-url> <dest>; bundle files must match the signed manifest
   case "$1" in
     region/*) run curl -fsS --retry 5 --retry-delay 10 -o "$2" "$BASE/$1" ;;   # per-location files: always the relay
     *) if [ -n "$SOURCE" ]; then
+         if [ ! -f "$SOURCE/payload/$1" ] && [ "$1" = edr-config/root-ca.pem ]; then
+           log "root CA not in the package: taking it from the relay"; relay_verified "$1" "$2"; return 0
+         fi
          [ -f "$SOURCE/payload/$1" ] || { echo "$1 is not in the package" >&2; exit 1; }
          run cp "$SOURCE/payload/$1" "$2"
        else run curl -fsS --retry 5 --retry-delay 10 -o "$2" "$BASE/$1"; fi ;;

@@ -21,7 +21,9 @@ BASE="http://$RELAY:8080"
 run() { if [ "$DRY" -eq 1 ]; then echo "+ $*"; else "$@"; fi; }
 get() { # get <relative path> <dest|->: from the package (--source) or the relay; region/* always from the relay
   case "$1" in region/*) fetch -qo "$2" "$BASE/$1"; return ;; esac
-  if [ -n "$SOURCE" ]; then if [ "$2" = - ]; then cat "$SOURCE/payload/$1"; else cp "$SOURCE/payload/$1" "$2"; fi
+  # a package without the deployment's root CA (public reference build) takes it from the relay
+  if [ -n "$SOURCE" ] && [ -f "$SOURCE/payload/$1" ]; then if [ "$2" = - ]; then cat "$SOURCE/payload/$1"; else cp "$SOURCE/payload/$1" "$2"; fi
+  elif [ -n "$SOURCE" ] && [ "$1" != edr-config/root-ca.pem ]; then echo "$1 is not in the package" >&2; return 1
   else fetch -qo "$2" "$BASE/$1"; fi
 }
 
