@@ -35,7 +35,17 @@
 - Planner: planning figure per event raised from 180 to 250 bytes (the measured 205 is for small events);
   per-agent event rate never below 50/s, Wazuh's minimum, which silently replaced lower settings.
 
+### Packages and releases
+- New workflow **Packages and release** (`.github/workflows/release.yml`): builds the single-file installers
+  from the real, signature-checked vendor files, the edrctl wheel and source package, SHA256SUMS and the
+  release notes; tests the Linux installer (dry run) and the Windows setup (silent what-if); publishes the
+  GitHub release on a version tag. Guide: `docs/releasing.md`.
+
 ### Fixed
+- Bundle sources for Velociraptor: downloads now follow GitHub's redirects (`curl -L`) and verify the
+  signature of the compressed file. The Linux ARM64 build is `linux-arm64` (Velocidex publishes no static
+  ARM64 build), and FreeBSD uses 0.77.1, the latest FreeBSD build published (`VERSIONS.yml`
+  `velociraptor_freebsd`). A real bundle build would have failed on all three; CI built from test files only.
 - File integrity rules used the alert field names (`syscheck.path`, `syscheck.sha256_after`) that rules
   cannot match: the IOC-on-file-write rule 100203 never fired. Now `file` / `sha256`, tested in the lab
   (known-bad file written → alerted and quarantined).

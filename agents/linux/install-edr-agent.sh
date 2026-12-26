@@ -49,8 +49,9 @@ case "$ID $ID_LIKE" in
   *) echo "unsupported distribution: $ID" >&2; exit 1 ;;
 esac
 ARCH=$(uname -m)
-case "$ARCH" in x86_64) DEB_ARCH=amd64; RPM_ARCH=x86_64; VELO_ARCH=amd64 ;;
-                aarch64) DEB_ARCH=arm64; RPM_ARCH=aarch64; VELO_ARCH=arm64 ;;
+# Velociraptor: static (musl) build on x86-64; Velocidex publishes no musl build for ARM64
+case "$ARCH" in x86_64) DEB_ARCH=amd64; RPM_ARCH=x86_64; VELO_FILE=linux-amd64-musl ;;
+                aarch64) DEB_ARCH=arm64; RPM_ARCH=aarch64; VELO_FILE=linux-arm64 ;;
                 *) echo "unsupported architecture $ARCH" >&2; exit 1 ;; esac
 
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
@@ -168,7 +169,7 @@ if command -v auditctl >/dev/null 2>&1; then
 fi
 
 log "response agent ($RESPONDER)"
-fetch "velociraptor/velociraptor-v${VELO_VERSION}-linux-${VELO_ARCH}-musl" "$TMP/velociraptor"
+fetch "velociraptor/velociraptor-v${VELO_VERSION}-${VELO_FILE}" "$TMP/velociraptor"
 run install -m 0755 "$TMP/velociraptor" "/usr/local/bin/$RESPONDER"
 fetch "region/velociraptor/client.config.yaml" "$TMP/client.config.yaml"
 run mkdir -p "/etc/$RESPONDER"

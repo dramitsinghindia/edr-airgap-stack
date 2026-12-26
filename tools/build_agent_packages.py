@@ -62,7 +62,7 @@ def platforms(v: dict) -> dict:
         "linux-aarch64": {
             "installer": "agents/linux/install-edr-agent.sh",
             "files": [f"wazuh-packages/wazuh-agent_{w}-1_arm64.deb", f"wazuh-packages/wazuh-agent-{w}-1.aarch64.rpm",
-                      f"velociraptor/velociraptor-v{vr}-linux-arm64-musl", *LINUX_CONFIG, *common_ar],
+                      f"velociraptor/velociraptor-v{vr}-linux-arm64", *LINUX_CONFIG, *common_ar],
         },
         "macos": {
             "installer": "agents/macos/install-edr-agent.sh",
@@ -72,7 +72,7 @@ def platforms(v: dict) -> dict:
         },
         "freebsd-amd64": {
             "installer": "agents/freebsd/install-edr-agent.sh",
-            "files": [f"velociraptor/velociraptor-v{vr}-freebsd-amd64", "edr-config/clamav/freshclam.conf",
+            "files": [f"velociraptor/velociraptor-v{v['velociraptor_freebsd']}-freebsd-amd64", "edr-config/clamav/freshclam.conf",
                       "edr-config/active-response/isolate-host", "edr-config/active-response/edr-response", *common_ar],
         },
     }

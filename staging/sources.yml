@@ -36,23 +36,34 @@ sources:
              | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["last_snapshot_link"])')
       curl -fsS -o "$EDR_COMPONENT_DIR/cti-snapshot.zip" "$link"
 
-  # ---------------- Velociraptor 0.77.4 (static builds; GPG-verified against the Velocidex key)
+  # ---------------- Velociraptor 0.77.4 (FreeBSD: 0.77.1, the latest FreeBSD build Velocidex publishes)
+  # Signatures are checked against the Velocidex release key (import it once on the staging machine:
+  #   gpg --keyserver keyserver.ubuntu.com --recv-keys 0572F28B4EF19A043F4CBBE0B22A7FB19CB6CFA1).
+  # Linux: static musl build on x86-64; there is no musl build for ARM64.
   - type: command
     component: velociraptor
     version: 0.77.4
     run: |
       set -e
-      V=0.77.4; B="https://github.com/Velocidex/velociraptor/releases/download/v$V"
+      B=https://github.com/Velocidex/velociraptor/releases/download
       cd "$EDR_COMPONENT_DIR"
-      for a in linux-amd64-musl windows-amd64.exe darwin-amd64 darwin-arm64 freebsd-amd64; do
-        f="velociraptor-v$V-$a"
-        if curl -fsS -o "$f.gz" "$B/$f.gz"; then gunzip -f "$f.gz"; else curl -fsS -o "$f" "$B/$f"; fi
-        if curl -fsS -o "$f.sig" "$B/$f.sig" 2>/dev/null; then
-          gpg --batch --verify "$f.sig" "$f" && rm -f "$f.sig"
-        else
-          echo "WARNING: no detached signature for $f; record its SHA-256 against docs.velociraptor.app/downloads" >&2
+      get() {   # get VERSION ASSET: download (gunzip if published as .gz) and verify the Velocidex signature
+        f="velociraptor-v$1-$2"; u="$B/v$1/$f"
+        if curl -fsSL -o "$f.gz" "$u.gz"; then z=1; else curl -fsSL -o "$f" "$u"; z=0; fi
+        sig=""
+        for s in "$u.gz.sig" "$u.sig"; do curl -fsSL -o "$f.sig" "$s" 2>/dev/null && { sig=$s; break; }; done
+        ok=0
+        if [ -n "$sig" ]; then
+          [ "$z" = 1 ] && gpg --batch --verify "$f.sig" "$f.gz" 2>/dev/null && ok=1
         fi
-      done
+        [ "$z" = 1 ] && gunzip -f "$f.gz"
+        if [ -n "$sig" ] && [ "$ok" = 0 ]; then gpg --batch --verify "$f.sig" "$f"; fi
+        rm -f "$f.sig"
+        [ -n "$sig" ] || echo "WARNING: no signature published for $f; check its SHA-256 at docs.velociraptor.app/downloads" >&2
+        chmod 0755 "$f"
+      }
+      for a in linux-amd64-musl linux-arm64 windows-amd64.exe darwin-amd64 darwin-arm64; do get 0.77.4 "$a"; done
+      get 0.77.1 freebsd-amd64
 
   # ---------------- ClamAV signatures (private mirror layout: CVDs + CDIFFs, spec 2.18 deltas)
   - type: command
@@ -84,7 +95,7 @@ sources:
   # ---------------- this repository: configs, installers, edrctl wheel, IOC lists
   - {type: file, component: edr-config, version: repo, path: "build/edr-config/*"}
   - {type: file, component: ioc, version: repo, path: "build/ioc/*"}
-  - {type: file, component: edrctl, version: 1.0.0, path: "build/edrctl/*"}
+  - {type: file, component: edrctl, version: 1.1.0, path: "build/edrctl/*"}
 
   # ---------------- single-file agent installers (built last, from the files above; needs NSIS)
   # One file per platform; relays serve them at http://<relay>:8080/agent/. Optional code signing of

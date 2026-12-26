@@ -11,7 +11,8 @@ Kavach EDR documentation, by who needs it. (The product name is configurable; se
 | Configure, deploy and run the whole system | [user-manual.md](user-manual.md) |
 | Find a quick answer or a term | [faq.md](faq.md) |
 | See which attacks are detected, and how that is tested | [attack-coverage.md](attack-coverage.md), [detections.md](detections.md) |
-| See how a slow or broken WAN link behaves, measured | [wan-measurements.md](wan-measurements.md) |
+| See how a slow or broken WAN link behaves, measured | [releasing.md](releasing.md) | What a GitHub release contains (reference installers, edrctl, checksums); production installers; cutting a release |
+| [wan-measurements.md](wan-measurements.md) |
 | See what changed | [../CHANGELOG.md](../CHANGELOG.md) |
 
 ## By role

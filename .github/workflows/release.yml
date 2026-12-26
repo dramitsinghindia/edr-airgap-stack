@@ -1,0 +1,183 @@
+# Packages and release.
+#
+#   * push a tag vX.Y.Z (matching VERSIONS.yml edrctl)  -> build, test and publish the GitHub release
+#   * Actions -> "Packages and release" -> Run workflow   -> build and test only, or publish too
+#
+# Builds the single-file endpoint installers from the real vendor files (fetched and signature-checked
+# through staging/sources.yml, the same definitions as the offline bundle), the edrctl wheel and source
+# package, SHA256SUMS and release notes from CHANGELOG.md. These are reference builds with the example
+# branding (configs/branding.json) and no root CA (installers take it from the location's relay).
+# Production installers are built inside the air gap by the bundle build, with the deployment's own
+# branding, CA and code-signing certificate (docs/releasing.md).
+#
+# Optional repository secrets: EDR_CODESIGN_PFX_BASE64 and EDR_CODESIGN_PASSWORD sign the Windows setup.
+name: Packages and release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag, e.g. v1.1.0 (must match VERSIONS.yml edrctl; created on this commit if missing)"
+        required: true
+      publish:
+        description: "Publish the GitHub release (otherwise build and test only)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+
+      - name: Version check
+        id: version
+        run: |
+          v=$(sed -n 's/^edrctl: *\([0-9.]*\).*/\1/p' VERSIONS.yml)
+          case "$TAG" in "v$v") ;; *) echo "::error::tag $TAG does not match VERSIONS.yml edrctl $v"; exit 1 ;; esac
+          grep -q "^## $v " CHANGELOG.md || { echo "::error::CHANGELOG.md has no section for $v"; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      - name: Tools
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q nsis osslsigncode gnupg
+          pip install pyyaml jinja2 build ./edrctl
+          # Velocidex release key (signatures of the Velociraptor binaries are checked against it)
+          gpg --batch --keyserver hkps://keyserver.ubuntu.com --recv-keys 0572F28B4EF19A043F4CBBE0B22A7FB19CB6CFA1
+
+      - name: Fetch and verify the vendor files the installers embed
+        run: python3 tools/fetch_agent_payload.py --out payload
+
+      - name: Configuration files (example branding, no root CA)
+        run: |
+          sh staging/prepare.sh
+          rm -f build/edr-config/root-ca.pem
+          cp -r build/edr-config payload/
+
+      - name: Build the single-file installers
+        env:
+          PFX_B64: ${{ secrets.EDR_CODESIGN_PFX_BASE64 }}
+          PFX_PASSWORD: ${{ secrets.EDR_CODESIGN_PASSWORD }}
+        run: |
+          if [ -n "$PFX_B64" ]; then
+            echo "$PFX_B64" | base64 -d > "$RUNNER_TEMP/codesign.pfx"
+            printf '%s' "$PFX_PASSWORD" > "$RUNNER_TEMP/codesign.pw"
+            export EDR_CODESIGN_PFX="$RUNNER_TEMP/codesign.pfx" EDR_CODESIGN_PASSWORD_FILE="$RUNNER_TEMP/codesign.pw"
+            export EDR_CODESIGN_TIMESTAMP_URL=http://timestamp.digicert.com
+          fi
+          python3 tools/build_agent_packages.py --payload payload --out dist
+          rm -f "$RUNNER_TEMP/codesign.pfx" "$RUNNER_TEMP/codesign.pw"
+          ls -la dist
+
+      - name: Check the Linux installer with the real payload
+        run: |
+          run=$(ls dist/*-linux-x86_64.run)
+          mkdir x && sh "$run" --extract x >/dev/null
+          test -f x/install-edr-agent.sh && test -f x/payload/edr-config/branding.json
+          echo pw > pw
+          sudo sh "$run" --relay 10.30.0.10 --password-file pw --group ci --dry-run | tee dry.log
+          grep -q "wazuh-agent_" dry.log && grep -q "edr-config/root-ca.pem" dry.log
+
+      - name: edrctl wheel and source package
+        run: python3 -m build edrctl --outdir dist
+
+      - name: Checksums and release notes
+        run: |
+          (cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
+          python3 - "${{ steps.version.outputs.version }}" <<'PY'
+          import re, sys
+          v = sys.argv[1]
+          text = open("CHANGELOG.md").read()
+          m = re.search(rf"^## {re.escape(v)} .*?$(.*?)(?=^## |\Z)", text, re.S | re.M)
+          notes = m.group(1).strip()
+          downloads = """
+          ## Downloads
+
+          | File | What it is |
+          |---|---|
+          | `*-Setup.exe` | Windows endpoint installer (Wazuh agent, Sysmon, response agent, Defender settings). Silent: `/S /RELAY=<relay> /PASSWORDFILE=<file>` |
+          | `*-edr-agent-linux-x86_64.run`, `*-linux-aarch64.run` | Linux endpoint installers (deb and rpm inside). `sudo sh <file> --relay <relay> --password-file <file>` |
+          | `*-edr-agent-macos.run`, `*-freebsd-amd64.run` | macOS and FreeBSD endpoint installers |
+          | `edrctl-*.whl`, `edrctl-*.tar.gz` | Control-plane tool (`pip install edrctl-*.whl`) |
+          | `SHA256SUMS` | SHA-256 of every file: check before carrying files into the air gap |
+
+          These are reference builds with the example branding and **no root CA**: the installers take the
+          CA, the region files and the location group from the location's relay. Production installers are built
+          inside the air gap by the offline bundle, with the deployment's own branding, CA and code-signing
+          certificate ([docs/releasing.md](docs/releasing.md)). Documentation: [docs/README.md](docs/README.md).
+          """
+          open("release-notes.md", "w").write(notes + "\n" + "\n".join(l[10:] if l.startswith(" " * 10) else l for l in downloads.splitlines()) + "\n")
+          PY
+          cat release-notes.md
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          path: |
+            dist/
+            release-notes.md
+          retention-days: 30
+
+  windows:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: release-files, path: rel }
+      - name: Windows setup with the real payload (silent, what-if)
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem rel\dist\*-Setup.exe | Select-Object -First 1
+          Write-Host "testing $($setup.Name), $([math]::Round($setup.Length / 1MB, 1)) MiB"
+          $sig = Get-AuthenticodeSignature $setup.FullName
+          Write-Host "Authenticode: $($sig.Status)"
+          $p = Start-Process $setup.FullName -ArgumentList '/S', '/RELAY=10.30.0.10', '/PASSWORD=x', '/GROUP=ci', '/WHATIF' -Wait -PassThru
+          Get-Content "$env:ProgramData\*\setup.log" -ErrorAction SilentlyContinue | Select-Object -Last 30
+          if ($p.ExitCode -ne 0) { throw "silent what-if install failed: exit $($p.ExitCode)" }
+
+  publish:
+    needs: [build, windows]
+    if: ${{ github.event_name == 'push' || inputs.publish }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: release-files, path: rel }
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          if ! gh api "repos/$REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            gh api "repos/$REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" >/dev/null
+            echo "created tag $TAG at $GITHUB_SHA"
+          fi
+          if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
+            gh release edit "$TAG" -R "$REPO" --title "Kavach EDR $VERSION" --notes-file rel/release-notes.md
+            gh release upload "$TAG" -R "$REPO" --clobber rel/dist/*
+          else
+            gh release create "$TAG" -R "$REPO" --verify-tag --latest --title "Kavach EDR $VERSION" \
+              --notes-file rel/release-notes.md rel/dist/*
+          fi
+          gh release view "$TAG" -R "$REPO" --json url,assets --jq '.url, (.assets[] | "  \(.name)  \(.size)")'

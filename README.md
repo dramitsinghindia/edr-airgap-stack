@@ -83,6 +83,7 @@ CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on every push:
 5. [docs/faq.md](docs/faq.md): short answers and a glossary.
 6. [docs/compliance-matrix.md](docs/compliance-matrix.md) and [docs/gaps.md](docs/gaps.md): each specification clause, and what the system does not do.
 7. [CHANGELOG.md](CHANGELOG.md): what is in this release.
+8. [Releases](https://github.com/dramitsinghindia/edr-airgap-stack/releases): installers and edrctl for each version; how they are built: [docs/releasing.md](docs/releasing.md).
 
 ## Versions
 

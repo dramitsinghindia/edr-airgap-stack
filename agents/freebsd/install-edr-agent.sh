@@ -6,7 +6,7 @@
 # pkg mirror (or a .pkg file in the bundle under freebsd/); Velociraptor from the bundle (static
 # freebsd-amd64 build); ClamAV from the internal pkg mirror. Isolation uses the pf anchor "edr_isolation".
 set -eu
-RELAY="" STANDBY="" GROUP="" PASSFILE="" DRY=0 DECOYS=1 SOURCE="" VELO_VERSION=${VELO_VERSION:-0.77.4}
+RELAY="" STANDBY="" GROUP="" PASSFILE="" DRY=0 DECOYS=1 SOURCE="" VELO_VERSION=${VELO_VERSION:-0.77.1}  # Velocidex's latest FreeBSD build (VERSIONS.yml)
 while [ $# -gt 0 ]; do
   case "$1" in
     --relay) RELAY=$2; shift 2 ;; --standby-relay) STANDBY=$2; shift 2 ;;

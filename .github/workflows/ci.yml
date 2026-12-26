@@ -39,7 +39,7 @@ jobs:
       - name: Python (ruff)
         run: |
           (cd edrctl && ruff check src tests)
-          ruff check --select E,F,W,B --line-length 150 lab tests tools/gen_cli_reference.py tools/build_agent_packages.py tools/attack_report.py tools/wan_report.py
+          ruff check --select E,F,W,B --line-length 150 lab tests tools/gen_cli_reference.py tools/build_agent_packages.py tools/attack_report.py tools/wan_report.py tools/fetch_agent_payload.py
           python3 tools/attack_report.py --check
       - name: Shell (shellcheck)
         run: |

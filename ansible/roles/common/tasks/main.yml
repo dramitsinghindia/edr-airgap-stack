@@ -38,7 +38,7 @@
 
 - name: Install edrctl into a virtualenv from the offline wheelhouse
   ansible.builtin.pip:
-    name: "{{ edr_pkg_base_url }}/edrctl/edrctl-{{ edrctl_version | default('1.0.0') }}-py3-none-any.whl"
+    name: "{{ edr_pkg_base_url }}/edrctl/edrctl-{{ edrctl_version | default('1.1.0') }}-py3-none-any.whl"
     virtualenv: "{{ edr_install_dir }}/venv"
     virtualenv_command: python3 -m venv
     extra_args: "--no-index --find-links {{ edr_pkg_base_url }}/edrctl/"
